@@ -1651,6 +1651,10 @@ export function App() {
             setIsDueModalOpen(true);
           }}
           onQuickConfirmItem={handleQuickConfirmItem}
+          onQuickConfirmOccurrence={(occ) => {
+            setFocusedOccurrence(occ);
+            setIsDueModalOpen(true);
+          }}
           onUndoPaidCycle={handleUndoPaidCycle}
           onLogSalaryNow={() => openAddEntryModal('income', 'Salary')}
         />

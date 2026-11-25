@@ -412,3 +412,207 @@ export function formatRecurringAmount(item: RecurringItem): string {
   }
   return fmt(item.amount);
 }
+
+export interface ProjectedOccurrence {
+  item: RecurringItem;
+  cycleKey: string; // YYYY-MM-DD
+  dueDate: Date;
+  occurrenceNumber: number; // 1-based installment index
+  state: 'paid' | 'skipped' | 'overdue' | 'due_today' | 'upcoming';
+  statusLabel: string;
+  daysPastDue: number;
+}
+
+/**
+ * Projects all occurrences of a single RecurringItem (monthly, semi-monthly,
+ * weekly, quarterly, yearly, or one-time) that fall within [rangeStart, rangeEnd],
+ * strictly honoring startDate, fixed_count installment limits, and until_date end bounds.
+ */
+export function getItemOccurrencesInRange(
+  item: RecurringItem,
+  rangeStart: Date,
+  rangeEnd: Date,
+  today: Date = startOfLocalDay()
+): ProjectedOccurrence[] {
+  if (!item.isActive) return [];
+
+  const start = parseLocalDate(item.startDate || toCycleKey(today));
+  const endBound =
+    item.durationType === 'until_date' && item.endDate
+      ? parseLocalDate(item.endDate)
+      : null;
+  const maxCount =
+    item.recurrence === 'one_time'
+      ? 1
+      : item.durationType === 'fixed_count' && item.totalOccurrences
+      ? item.totalOccurrences
+      : null;
+
+  // Effective upper date we ever need to walk to
+  const walkLimit =
+    endBound && diffCalendarDays(endBound, rangeEnd) < 0 ? endBound : rangeEnd;
+
+  if (diffCalendarDays(start, walkLimit) > 0) {
+    return [];
+  }
+
+  const paidSet = new Set(item.paidCycles || []);
+  const skippedSet = new Set(item.skippedCycles || []);
+  const rawDates: Date[] = [];
+
+  if (item.recurrence === 'one_time') {
+    rawDates.push(start);
+  } else if (item.recurrence === 'monthly' || item.recurrence === 'semi_monthly') {
+    const days =
+      item.recurrence === 'semi_monthly' && item.secondDueDay
+        ? Array.from(new Set([item.dueDay, item.secondDueDay])).sort((a, b) => a - b)
+        : [item.dueDay];
+
+    // If fixed_count, we MUST count from startDate so we stop at exact totalOccurrences.
+    // Otherwise (ongoing / until_date), we can jump straight to rangeStart's month for speed!
+    let cursorYear = maxCount ? start.getFullYear() : Math.max(start.getFullYear(), rangeStart.getFullYear());
+    let cursorMonth = maxCount
+      ? start.getMonth()
+      : cursorYear === start.getFullYear()
+      ? Math.max(start.getMonth(), rangeStart.getMonth())
+      : rangeStart.getMonth();
+
+    // Ensure cursor is not after rangeStart if start was earlier in same year
+    if (!maxCount) {
+      const startYM = start.getFullYear() * 12 + start.getMonth();
+      const rangeYM = rangeStart.getFullYear() * 12 + rangeStart.getMonth();
+      const chosenYM = Math.max(startYM, rangeYM);
+      cursorYear = Math.floor(chosenYM / 12);
+      cursorMonth = chosenYM % 12;
+    }
+
+    let generatedCount = 0;
+    for (let guard = 0; guard < 600; guard++) {
+      const base = new Date(cursorYear, cursorMonth, 1);
+      if (diffCalendarDays(base, walkLimit) > 31) break;
+
+      for (const day of days) {
+        const occ = getClampedDate(base.getFullYear(), base.getMonth(), day);
+        if (diffCalendarDays(occ, start) < 0) continue;
+        if (diffCalendarDays(occ, walkLimit) > 0) continue;
+
+        generatedCount++;
+        if (maxCount && generatedCount > maxCount) break;
+        rawDates.push(occ);
+      }
+
+      if (maxCount && generatedCount >= maxCount) break;
+      cursorMonth += 1;
+    }
+  } else if (item.recurrence === 'weekly') {
+    let occ = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    let generatedCount = 0;
+
+    if (!maxCount && diffCalendarDays(rangeStart, occ) > 7) {
+      const weeksToSkip = Math.floor(diffCalendarDays(rangeStart, occ) / 7);
+      occ = new Date(occ.getFullYear(), occ.getMonth(), occ.getDate() + weeksToSkip * 7);
+    }
+
+    for (let guard = 0; guard < 600; guard++) {
+      if (diffCalendarDays(occ, walkLimit) > 0) break;
+      generatedCount++;
+      if (maxCount && generatedCount > maxCount) break;
+      rawDates.push(occ);
+      occ = new Date(occ.getFullYear(), occ.getMonth(), occ.getDate() + 7);
+    }
+  } else if (item.recurrence === 'quarterly') {
+    let cursorYear = start.getFullYear();
+    let cursorMonth = start.getMonth();
+    let generatedCount = 0;
+
+    for (let guard = 0; guard < 240; guard++) {
+      const occ = getClampedDate(cursorYear, cursorMonth, item.dueDay);
+      if (diffCalendarDays(occ, walkLimit) > 0) break;
+      if (diffCalendarDays(occ, start) >= 0) {
+        generatedCount++;
+        if (maxCount && generatedCount > maxCount) break;
+        rawDates.push(occ);
+      }
+      cursorMonth += 3;
+    }
+  } else if (item.recurrence === 'yearly') {
+    let cursorYear = start.getFullYear();
+    let generatedCount = 0;
+
+    for (let guard = 0; guard < 80; guard++) {
+      const occ = getClampedDate(cursorYear, start.getMonth(), item.dueDay);
+      if (diffCalendarDays(occ, walkLimit) > 0) break;
+      if (diffCalendarDays(occ, start) >= 0) {
+        generatedCount++;
+        if (maxCount && generatedCount > maxCount) break;
+        rawDates.push(occ);
+      }
+      cursorYear += 1;
+    }
+  }
+
+  const results: ProjectedOccurrence[] = [];
+  rawDates.forEach((dueDate, idx) => {
+    if (diffCalendarDays(dueDate, rangeStart) < 0 || diffCalendarDays(dueDate, rangeEnd) > 0) {
+      return;
+    }
+
+    const cycleKey = toCycleKey(dueDate);
+    const daysPastDue = diffCalendarDays(today, dueDate);
+
+    let state: ProjectedOccurrence['state'];
+    let statusLabel: string;
+
+    if (paidSet.has(cycleKey)) {
+      state = 'paid';
+      statusLabel = item.kind === 'income' ? 'Received' : 'Paid';
+    } else if (skippedSet.has(cycleKey)) {
+      state = 'skipped';
+      statusLabel = 'Skipped';
+    } else if (daysPastDue === 0) {
+      state = 'due_today';
+      statusLabel = 'Due Today';
+    } else if (daysPastDue > 0) {
+      state = 'overdue';
+      statusLabel = `Overdue ${daysPastDue}d`;
+    } else {
+      state = 'upcoming';
+      const daysUntil = Math.abs(daysPastDue);
+      statusLabel = daysUntil === 1 ? 'Tomorrow' : `In ${daysUntil} days`;
+    }
+
+    results.push({
+      item,
+      cycleKey,
+      dueDate,
+      occurrenceNumber: idx + 1,
+      state,
+      statusLabel,
+      daysPastDue: Math.max(0, daysPastDue),
+    });
+  });
+
+  return results;
+}
+
+/**
+ * Projects all occurrences across a list of RecurringItems for [rangeStart, rangeEnd],
+ * sorted chronologically by due date.
+ */
+export function getOccurrencesInDateRange(
+  items: RecurringItem[],
+  rangeStart: Date,
+  rangeEnd: Date,
+  today: Date = startOfLocalDay()
+): ProjectedOccurrence[] {
+  const all: ProjectedOccurrence[] = [];
+  for (const item of items) {
+    all.push(...getItemOccurrencesInRange(item, rangeStart, rangeEnd, today));
+  }
+  return all.sort((a, b) => {
+    const timeDiff = a.dueDate.getTime() - b.dueDate.getTime();
+    if (timeDiff !== 0) return timeDiff;
+    return a.item.name.localeCompare(b.item.name);
+  });
+}
+
