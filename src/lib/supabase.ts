@@ -91,13 +91,16 @@ export async function signInWithGoogle() {
     return { error: new Error('Supabase is not configured.'), demo: true };
   }
 
+  // Always redirect back to the current origin root so production URLs never bounce to a preview path
+  const redirectUrl = new URL('/', window.location.origin).toString();
+
   return await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: `${window.location.origin}`,
+      redirectTo: redirectUrl,
       queryParams: {
         access_type: 'offline',
-        prompt: 'consent',
+        prompt: 'select_account',
       },
     },
   });

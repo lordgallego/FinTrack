@@ -752,6 +752,60 @@ export function App() {
     });
   };
 
+  // Helper: extract previous balance stored inside an edit_balance note (if present)
+  const extractPreviousBalanceFromNote = (notes: string): number | null => {
+    if (!notes) return null;
+    // Matches "₱1,200.00 → ₱5,000.00" or "(was ₱1,200.00)"
+    const arrowMatch = notes.match(/₱\s*(-?[\d,]+(?:\.\d+)?)\s*(?:→|->)/);
+    if (arrowMatch) {
+      const parsed = parseFloat(arrowMatch[1].replace(/,/g, ''));
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    const wasMatch = notes.match(/\(was\s*₱\s*(-?[\d,]+(?:\.\d+)?)\)/i);
+    if (wasMatch) {
+      const parsed = parseFloat(wasMatch[1].replace(/,/g, ''));
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return null;
+  };
+
+  // Helper: compute what an account's balance becomes after deleting a transaction
+  const computeRevertedAccountBalance = (
+    target: Transaction,
+    matchingAcc: Account,
+    allTransactions: Transaction[]
+  ): number => {
+    let reverted = matchingAcc.balance;
+
+    if (target.intent === 'expense') {
+      reverted = matchingAcc.balance + target.amount;
+    } else if (target.intent === 'income') {
+      reverted = matchingAcc.balance - target.amount;
+    } else if (target.intent === 'edit_balance') {
+      const prevBal = extractPreviousBalanceFromNote(target.notes);
+      if (prevBal !== null) {
+        // Undo the exact delta introduced by this balance adjustment
+        const delta = target.amount - prevBal;
+        reverted = matchingAcc.balance - delta;
+      } else {
+        // Legacy adjustment without recorded previous balance: replay remaining account history
+        const remaining = allTransactions
+          .filter((t) => t.id !== target.id && t.accountName === target.accountName)
+          .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+        let reconstructed = 0;
+        for (const tx of remaining) {
+          if (tx.intent === 'edit_balance') reconstructed = tx.amount;
+          else if (tx.intent === 'income') reconstructed += tx.amount;
+          else if (tx.intent === 'expense') reconstructed -= tx.amount;
+        }
+        reverted = reconstructed;
+      }
+    }
+
+    return Math.round(reverted * 100) / 100;
+  };
+
   // Handler: Add Transaction & Update Account Balance
   const handleAddTransaction = async (data: {
     accountName: AccountName;
@@ -762,7 +816,8 @@ export function App() {
     entryDate?: string;
   }) => {
     const targetAcc = accounts.find((a) => a.name === data.accountName);
-    let nextBalance = targetAcc ? targetAcc.balance : 0;
+    const previousBalance = targetAcc ? targetAcc.balance : 0;
+    let nextBalance = previousBalance;
 
     if (data.intent === 'expense') {
       nextBalance -= data.amount;
@@ -772,6 +827,15 @@ export function App() {
       nextBalance = data.amount;
     }
     nextBalance = Math.round(nextBalance * 100) / 100;
+
+    // For edit_balance entries, preserve previous balance in notes so deleting cleanly reverts it
+    let finalNotes = data.notes;
+    if (data.intent === 'edit_balance' && extractPreviousBalanceFromNote(finalNotes) === null) {
+      const trimmed = finalNotes.trim();
+      finalNotes = trimmed
+        ? `${trimmed} (was ${formatCurrency(previousBalance)})`
+        : `Adjusted ${data.accountName}: ${formatCurrency(previousBalance)} → ${formatCurrency(nextBalance)}`;
+    }
 
     let createdId = `tx-${Date.now()}`;
     let createdAt = new Date().toISOString();
@@ -791,7 +855,7 @@ export function App() {
           amount: data.amount,
           intent: data.intent,
           category: data.category,
-          notes: data.notes,
+          notes: finalNotes,
           created_at: createdAt,
         })
         .select('*')
@@ -818,7 +882,7 @@ export function App() {
       amount: data.amount,
       intent: data.intent,
       category: data.category,
-      notes: data.notes,
+      notes: finalNotes,
       createdAt,
     };
 
@@ -889,57 +953,63 @@ export function App() {
       amount: rounded,
       intent: 'edit_balance',
       category: 'Balance Adjustment',
-      notes: `Updated ${target.name} balance to ₱${rounded.toLocaleString()}`,
+      notes: `Adjusted ${target.name}: ${formatCurrency(target.balance)} → ${formatCurrency(rounded)}`,
     });
   };
 
-  // Handler: Delete Transaction & Revert Balance (uses in-app confirmation modal)
+  // Handler: Delete Transaction & Revert Balance (handles expense, income, AND edit_balance!)
   const handleDeleteTransaction = (id: string) => {
     const target = transactions.find((t) => t.id === id);
     if (!target) return;
 
+    const matchingAcc = accounts.find((a) => a.name === target.accountName);
+    const previewReverted = matchingAcc
+      ? computeRevertedAccountBalance(target, matchingAcc, transactions)
+      : null;
+
     const revertNote =
-      target.intent === 'expense'
-        ? ` ${formatCurrency(target.amount)} will be refunded back to ${target.accountName}.`
-        : target.intent === 'income'
-        ? ` ${formatCurrency(target.amount)} will be deducted from ${target.accountName}.`
+      matchingAcc && previewReverted !== null
+        ? ` ${target.accountName} balance will update from ${formatCurrency(
+            matchingAcc.balance
+          )} to ${formatCurrency(previewReverted)}.`
         : '';
 
     setConfirmDialog({
       title: 'Delete Entry?',
-      message: `Remove "${target.notes || target.category}" (${formatCurrency(target.amount)}) from ${target.accountName}?${revertNote}`,
+      message: `Remove "${target.notes || target.category}" (${formatCurrency(
+        target.amount
+      )}) from ${target.accountName}?${revertNote}`,
       confirmLabel: 'Delete Entry',
       variant: 'danger',
       onConfirm: async () => {
+        const nextBalance = matchingAcc
+          ? computeRevertedAccountBalance(target, matchingAcc, transactions)
+          : null;
+
         setTransactions((prev) => prev.filter((t) => t.id !== id));
 
-        const matchingAcc = accounts.find((a) => a.name === target.accountName);
-        let revertedBalance = matchingAcc ? matchingAcc.balance : 0;
-
-        if (matchingAcc) {
-          if (target.intent === 'expense') revertedBalance += target.amount;
-          else if (target.intent === 'income') revertedBalance -= target.amount;
-          revertedBalance = Math.round(revertedBalance * 100) / 100;
-
+        if (matchingAcc && nextBalance !== null) {
           setAccounts((prev) =>
             prev.map((acc) =>
-              acc.id === matchingAcc.id ? { ...acc, balance: revertedBalance } : acc
+              acc.id === matchingAcc.id
+                ? { ...acc, balance: nextBalance, updatedAt: new Date().toISOString() }
+                : acc
             )
           );
         }
 
         if (isSupabaseConfigured && supabase && user) {
           await supabase.from('transactions').delete().eq('id', id).eq('user_id', user.id);
-          if (matchingAcc && !matchingAcc.id.startsWith('local-')) {
+          if (matchingAcc && nextBalance !== null && !matchingAcc.id.startsWith('local-')) {
             await supabase
               .from('accounts')
-              .update({ balance: revertedBalance })
+              .update({ balance: nextBalance })
               .eq('id', matchingAcc.id)
               .eq('user_id', user.id);
           }
         }
 
-        showToast('Entry deleted.');
+        showToast('Entry deleted and balance updated.');
       },
     });
   };
