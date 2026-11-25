@@ -7,6 +7,7 @@ import {
   Calendar,
   Clock,
   Repeat,
+  Calculator,
 } from 'lucide-react';
 import { Account, AccountName, RecurrenceFrequency, TransactionIntent } from '@/types';
 import { BankLogo } from './BankLogo';
@@ -44,6 +45,7 @@ interface AddTransactionModalProps {
     entryDate?: string;
   }) => Promise<void> | void;
   onScheduleFutureIncome: (data: ScheduledIncomeInput) => Promise<void> | void;
+  onOpenSalaryCalculator?: () => void;
 }
 
 const commonCategories = [
@@ -84,6 +86,7 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
   onClose,
   onAdd,
   onScheduleFutureIncome,
+  onOpenSalaryCalculator,
 }) => {
   const today = startOfLocalDay();
   const todayStr = toCycleKey(today);
@@ -261,9 +264,24 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
 
           {/* Amount */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Amount (₱)
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Amount (₱)
+              </label>
+              {intent === 'income' && onOpenSalaryCalculator && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenSalaryCalculator();
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-accent hover:underline cursor-pointer"
+                >
+                  <Calculator className="w-3 h-3" />
+                  <span>Compute deductions &amp; late rate</span>
+                </button>
+              )}
+            </div>
             <div className="relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-mono text-sm">
                 ₱

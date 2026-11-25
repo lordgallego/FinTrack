@@ -9,6 +9,7 @@ import {
   TrendingDown,
   Tag,
   Clock,
+  Calculator,
 } from 'lucide-react';
 import { Account, RecurringItem, Transaction } from '@/types';
 import { formatCurrency } from '@/lib/formatters';
@@ -28,6 +29,7 @@ interface TotalNetWorthProps {
   transactions: Transaction[];
   recurringItems: RecurringItem[];
   onOpenSalaryModal: () => void;
+  onOpenSalaryCalculator: () => void;
   onOpenAddModal: () => void;
   onCreditUpcomingSalary: (item: RecurringItem) => void;
 }
@@ -48,6 +50,7 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
   transactions,
   recurringItems,
   onOpenSalaryModal,
+  onOpenSalaryCalculator,
   onOpenAddModal,
   onCreditUpcomingSalary,
 }) => {
@@ -184,7 +187,21 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
           </div>
 
           {/* Relocated, High-Visibility Primary Actions */}
-          <div className="grid grid-cols-2 sm:flex sm:flex-row items-stretch sm:items-center gap-3">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:flex-row items-stretch sm:items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenSalaryCalculator}
+              className="col-span-2 sm:col-span-1 flex items-center justify-center gap-2 px-4 py-3.5 rounded-2xl text-sm font-bold bg-slate-100 dark:bg-slate-800/90 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white border border-slate-200 dark:border-white/15 active:scale-[0.98] transition cursor-pointer"
+            >
+              <Calculator className="w-4 h-4 text-accent shrink-0" />
+              <div className="text-left">
+                <div className="leading-none">Payroll Calc</div>
+                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mt-0.5 hidden sm:block">
+                  Net pay &amp; late rate
+                </div>
+              </div>
+            </button>
+
             <button
               type="button"
               onClick={onOpenSalaryModal}

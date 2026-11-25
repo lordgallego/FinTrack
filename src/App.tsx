@@ -13,6 +13,10 @@ import { AddRecurringModal } from './components/AddRecurringModal';
 import { DueConfirmationModal } from './components/DueConfirmationModal';
 import { ProfileModal } from './components/ProfileModal';
 import { ConfirmDialog, ConfirmDialogState } from './components/ConfirmDialog';
+import {
+  SalaryCalculatorModal,
+  PayrollSchedulePayload,
+} from './components/SalaryCalculatorModal';
 import { BankLogo } from './components/BankLogo';
 import { LoginPage } from './components/LoginPage';
 import { SignUpPage } from './components/SignUpPage';
@@ -39,6 +43,7 @@ import {
   isSafeAvatarUrl,
 } from './lib/themes';
 import {
+  formatOrdinal,
   getAllPendingOccurrences,
   getCycleDisplayStatus,
   startOfLocalDay,
@@ -139,6 +144,7 @@ export function App() {
 
   // Modal states
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isSalaryCalcOpen, setIsSalaryCalcOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [addModalPreset, setAddModalPreset] = useState<{
     intent: TransactionIntent;
@@ -947,6 +953,122 @@ export function App() {
     );
   };
 
+  // Handler: Schedule computed net salary deposits from Payroll Calculator
+  const handleSchedulePayroll = async (payload: PayrollSchedulePayload) => {
+    const today = startOfLocalDay();
+    const firstOfMonthStr = toCycleKey(new Date(today.getFullYear(), today.getMonth(), 1));
+
+    if (payload.mode === 'next_cutoff_only') {
+      const [, , d] = payload.nextDepositDate.split('-').map(Number);
+      await handleSaveRecurring({
+        name: payload.nextDepositLabel,
+        kind: 'income',
+        amount: payload.cutoff1Net,
+        amountMax: null,
+        accountName: payload.accountName,
+        category: 'Salary',
+        recurrence: 'one_time',
+        dueDay: Math.min(31, Math.max(1, d || 1)),
+        secondDueDay: null,
+        startDate: payload.nextDepositDate,
+        durationType: 'fixed_count',
+        totalOccurrences: 1,
+        endDate: null,
+        paidCycles: [],
+        notes: payload.summaryNote,
+        isActive: true,
+      });
+      showToast(
+        `Scheduled next deposit (${formatCurrency(payload.cutoff1Net)}) to ${payload.accountName}.`
+      );
+      return;
+    }
+
+    if (payload.payFrequency === 'monthly') {
+      await handleSaveRecurring({
+        name: 'Monthly Salary (Net)',
+        kind: 'income',
+        amount: payload.monthlyNet,
+        amountMax: null,
+        accountName: payload.accountName,
+        category: 'Salary',
+        recurrence: 'monthly',
+        dueDay: payload.day1,
+        secondDueDay: null,
+        startDate: firstOfMonthStr,
+        durationType: 'ongoing',
+        totalOccurrences: null,
+        endDate: null,
+        paidCycles: [],
+        notes: payload.summaryNote,
+        isActive: true,
+      });
+      showToast(`Scheduled monthly net salary to ${payload.accountName}.`);
+      return;
+    }
+
+    // Semi-monthly: if both cutoffs have the same net pay, create 1 semi-monthly entry;
+    // otherwise create 2 separate monthly entries so each cutoff reflects its exact deposit amount!
+    if (Math.abs(payload.cutoff1Net - payload.cutoff2Net) < 0.01) {
+      await handleSaveRecurring({
+        name: 'Bi-Monthly Salary (Net)',
+        kind: 'income',
+        amount: payload.cutoff1Net,
+        amountMax: null,
+        accountName: payload.accountName,
+        category: 'Salary',
+        recurrence: 'semi_monthly',
+        dueDay: payload.day1,
+        secondDueDay: payload.day2,
+        startDate: firstOfMonthStr,
+        durationType: 'ongoing',
+        totalOccurrences: null,
+        endDate: null,
+        paidCycles: [],
+        notes: payload.summaryNote,
+        isActive: true,
+      });
+    } else {
+      await handleSaveRecurring({
+        name: `Salary (${formatOrdinal(payload.day1)} Cutoff)`,
+        kind: 'income',
+        amount: payload.cutoff1Net,
+        amountMax: null,
+        accountName: payload.accountName,
+        category: 'Salary',
+        recurrence: 'monthly',
+        dueDay: payload.day1,
+        secondDueDay: null,
+        startDate: firstOfMonthStr,
+        durationType: 'ongoing',
+        totalOccurrences: null,
+        endDate: null,
+        paidCycles: [],
+        notes: payload.summaryNote,
+        isActive: true,
+      });
+      await handleSaveRecurring({
+        name: `Salary (${formatOrdinal(payload.day2)} Cutoff)`,
+        kind: 'income',
+        amount: payload.cutoff2Net,
+        amountMax: null,
+        accountName: payload.accountName,
+        category: 'Salary',
+        recurrence: 'monthly',
+        dueDay: payload.day2,
+        secondDueDay: null,
+        startDate: firstOfMonthStr,
+        durationType: 'ongoing',
+        totalOccurrences: null,
+        endDate: null,
+        paidCycles: [],
+        notes: payload.summaryNote,
+        isActive: true,
+      });
+    }
+    showToast(`Scheduled bi-monthly net salary deposits to ${payload.accountName}.`);
+  };
+
   // Handler: Direct Balance Edit
   const handleSaveBalance = async (accountId: string, newBalance: number) => {
     const rounded = Math.round(newBalance * 100) / 100;
@@ -1465,6 +1587,7 @@ export function App() {
           transactions={transactions}
           recurringItems={recurringItems}
           onOpenSalaryModal={() => openAddEntryModal('income', 'Salary')}
+          onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
           onOpenAddModal={() => openAddEntryModal('expense')}
           onCreditUpcomingSalary={handleQuickConfirmItem}
         />
@@ -1657,6 +1780,7 @@ export function App() {
           }}
           onUndoPaidCycle={handleUndoPaidCycle}
           onLogSalaryNow={() => openAddEntryModal('income', 'Salary')}
+          onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
         />
 
         {/* Analytics */}
@@ -1704,6 +1828,14 @@ export function App() {
         onClose={() => setIsAddModalOpen(false)}
         onAdd={handleAddTransaction}
         onScheduleFutureIncome={handleScheduleFutureIncome}
+        onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
+      />
+
+      <SalaryCalculatorModal
+        isOpen={isSalaryCalcOpen}
+        accounts={sortedAccounts}
+        onClose={() => setIsSalaryCalcOpen(false)}
+        onSchedulePayroll={handleSchedulePayroll}
       />
 
       <ConfirmDialog

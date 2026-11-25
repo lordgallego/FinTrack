@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CalendarRange,
+  Calculator,
 } from 'lucide-react';
 import { Account, PendingOccurrence, RecurringItem, RecurringKind } from '@/types';
 import { BankLogo } from './BankLogo';
@@ -42,6 +43,7 @@ interface RecurringBillsSectionProps {
   onQuickConfirmOccurrence: (occurrence: PendingOccurrence) => void;
   onUndoPaidCycle: (item: RecurringItem, cycleKey: string) => void;
   onLogSalaryNow: () => void;
+  onOpenSalaryCalculator: () => void;
 }
 
 export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
@@ -56,6 +58,7 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
   onQuickConfirmOccurrence,
   onUndoPaidCycle,
   onLogSalaryNow,
+  onOpenSalaryCalculator,
 }) => {
   const today = startOfLocalDay();
   const [activeTab, setActiveTab] = useState<RecurringKind>('expense');
@@ -327,6 +330,15 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenSalaryCalculator}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 transition cursor-pointer"
+          >
+            <Calculator className="w-3.5 h-3.5 text-accent" />
+            <span>Salary Calculator</span>
+          </button>
+
           <button
             type="button"
             onClick={onLogSalaryNow}
