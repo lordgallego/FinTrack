@@ -144,7 +144,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({ onSwitchToLogin }) => {
               Create your account
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-1.5 leading-relaxed">
-              Start tracking Landbank, MariBank, GoTyme &amp; Cash securely.
+              Start tracking Cash, Landbank, GCash &amp; 17+ Philippine bank cards securely.
             </p>
           </div>
 

@@ -1,4 +1,5 @@
 -- FinTrack Supabase Schema & Row Level Security (RLS)
+-- Safe to re-run (idempotent migration).
 -- Credentials (passwords, tokens, hashes) are NEVER stored in public tables.
 -- Supabase Auth manages all credentials securely inside auth.users (bcrypt + JWT).
 
@@ -12,22 +13,35 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now()
 );
 
--- 2. Accounts table
+-- 2. Accounts table (supports Cash, Landbank, GCash + any PH bank or custom card)
 create table if not exists public.accounts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users (id) on delete cascade,
-  name text not null check (name in ('Landbank', 'Maribank', 'GoTyme', 'Cash')),
+  name text not null,
+  bank_id text not null default 'custom',
+  account_type text not null default 'Bank',
   balance numeric(14, 2) not null default 0,
   currency text not null default 'PHP',
+  color text not null default '#059669',
+  last4 text,
+  is_default boolean not null default false,
   created_at timestamptz not null default now(),
   unique (user_id, name)
 );
+
+-- Upgrade existing accounts table if migrating from earlier schema
+alter table public.accounts drop constraint if exists accounts_name_check;
+alter table public.accounts add column if not exists bank_id text not null default 'custom';
+alter table public.accounts add column if not exists account_type text not null default 'Bank';
+alter table public.accounts add column if not exists color text not null default '#059669';
+alter table public.accounts add column if not exists last4 text;
+alter table public.accounts add column if not exists is_default boolean not null default false;
 
 -- 3. Transactions table
 create table if not exists public.transactions (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users (id) on delete cascade,
-  account_name text not null check (account_name in ('Landbank', 'Maribank', 'GoTyme', 'Cash')),
+  account_name text not null,
   amount numeric(14, 2) not null check (amount >= 0),
   intent text not null check (intent in ('expense', 'income', 'edit_balance')),
   category text not null default 'General',
@@ -36,62 +50,126 @@ create table if not exists public.transactions (
   created_at timestamptz not null default now()
 );
 
--- 4. Enable strict Row Level Security on all tables
+-- Upgrade existing transactions table to allow any dynamic PH bank account name
+alter table public.transactions drop constraint if exists transactions_account_name_check;
+
+-- 4. Recurring Bills & Salary Schedules table
+create table if not exists public.recurring_items (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  name text not null,
+  kind text not null default 'expense' check (kind in ('expense', 'income')),
+  amount numeric(14, 2) not null check (amount >= 0),
+  amount_max numeric(14, 2),
+  account_name text not null,
+  category text not null default 'Utilities & Bills',
+  recurrence text not null default 'monthly'
+    check (recurrence in ('monthly', 'semi_monthly', 'weekly', 'quarterly', 'yearly', 'one_time')),
+  due_day integer not null default 1 check (due_day between 1 and 31),
+  second_due_day integer check (second_due_day is null or (second_due_day between 1 and 31)),
+  start_date date not null default current_date,
+  duration_type text not null default 'ongoing'
+    check (duration_type in ('ongoing', 'fixed_count', 'until_date')),
+  total_occurrences integer,
+  completed_occurrences integer not null default 0,
+  end_date date,
+  paid_cycles text[] not null default '{}',
+  skipped_cycles text[] not null default '{}',
+  notes text default '',
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- 5. Enable strict Row Level Security on all tables
 alter table public.profiles enable row level security;
 alter table public.accounts enable row level security;
 alter table public.transactions enable row level security;
+alter table public.recurring_items enable row level security;
 
--- Profiles policies: users can only access their own profile
+-- Profiles policies
+drop policy if exists "Users can view own profile" on public.profiles;
 create policy "Users can view own profile"
   on public.profiles for select
   using (auth.uid() = id);
 
+drop policy if exists "Users can update own profile" on public.profiles;
 create policy "Users can update own profile"
   on public.profiles for update
   using (auth.uid() = id)
   with check (auth.uid() = id);
 
+drop policy if exists "Users can insert own profile" on public.profiles;
 create policy "Users can insert own profile"
   on public.profiles for insert
   with check (auth.uid() = id);
 
--- Accounts policies: users can only access their own accounts
+-- Accounts policies
+drop policy if exists "Users can view own accounts" on public.accounts;
 create policy "Users can view own accounts"
   on public.accounts for select
   using (auth.uid() = user_id);
 
+drop policy if exists "Users can insert own accounts" on public.accounts;
 create policy "Users can insert own accounts"
   on public.accounts for insert
   with check (auth.uid() = user_id);
 
+drop policy if exists "Users can update own accounts" on public.accounts;
 create policy "Users can update own accounts"
   on public.accounts for update
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
+drop policy if exists "Users can delete own accounts" on public.accounts;
 create policy "Users can delete own accounts"
   on public.accounts for delete
   using (auth.uid() = user_id);
 
--- Transactions policies: users can only access their own transactions
+-- Transactions policies
+drop policy if exists "Users can view own transactions" on public.transactions;
 create policy "Users can view own transactions"
   on public.transactions for select
   using (auth.uid() = user_id);
 
+drop policy if exists "Users can insert own transactions" on public.transactions;
 create policy "Users can insert own transactions"
   on public.transactions for insert
   with check (auth.uid() = user_id);
 
+drop policy if exists "Users can update own transactions" on public.transactions;
 create policy "Users can update own transactions"
   on public.transactions for update
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
+drop policy if exists "Users can delete own transactions" on public.transactions;
 create policy "Users can delete own transactions"
   on public.transactions for delete
   using (auth.uid() = user_id);
 
--- 5. Automatic onboarding trigger: creates profile + default PH accounts on signup
+-- Recurring items policies
+drop policy if exists "Users can view own recurring items" on public.recurring_items;
+create policy "Users can view own recurring items"
+  on public.recurring_items for select
+  using (auth.uid() = user_id);
+
+drop policy if exists "Users can insert own recurring items" on public.recurring_items;
+create policy "Users can insert own recurring items"
+  on public.recurring_items for insert
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Users can update own recurring items" on public.recurring_items;
+create policy "Users can update own recurring items"
+  on public.recurring_items for update
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Users can delete own recurring items" on public.recurring_items;
+create policy "Users can delete own recurring items"
+  on public.recurring_items for delete
+  using (auth.uid() = user_id);
+
+-- 6. Automatic onboarding trigger: creates profile + default accounts (Cash, Landbank, GCash)
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
@@ -107,12 +185,11 @@ begin
   )
   on conflict (id) do nothing;
 
-  insert into public.accounts (user_id, name, balance, currency)
+  insert into public.accounts (user_id, name, bank_id, account_type, balance, currency, color, is_default)
   values
-    (new.id, 'Landbank', 0, 'PHP'),
-    (new.id, 'Maribank', 0, 'PHP'),
-    (new.id, 'GoTyme', 0, 'PHP'),
-    (new.id, 'Cash', 0, 'PHP')
+    (new.id, 'Cash', 'cash', 'On-Hand Cash', 0, 'PHP', '#059669', true),
+    (new.id, 'Landbank', 'landbank', 'Government Bank', 0, 'PHP', '#15803d', true),
+    (new.id, 'GCash', 'gcash', 'E-Wallet', 0, 'PHP', '#007dfe', true)
   on conflict (user_id, name) do nothing;
 
   return new;

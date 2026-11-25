@@ -1,0 +1,278 @@
+import React, { useState, useEffect } from 'react';
+import {
+  BellRing,
+  CheckCircle2,
+  Clock,
+  SkipForward,
+  X,
+  Calendar,
+  ArrowDownRight,
+  ArrowUpRight,
+} from 'lucide-react';
+import { Account, PendingOccurrence } from '../types';
+import { BankLogo } from './BankLogo';
+import { formatCurrency } from '../lib/formatters';
+import { formatRecurringAmount } from '../lib/recurringEngine';
+
+interface DueConfirmationModalProps {
+  isOpen: boolean;
+  pendingItems: PendingOccurrence[];
+  accounts: Account[];
+  onConfirm: (payload: {
+    occurrence: PendingOccurrence;
+    actualAmount: number;
+    accountName: string;
+  }) => Promise<void> | void;
+  onSkip: (occurrence: PendingOccurrence) => Promise<void> | void;
+  onRemindLater: (occurrence: PendingOccurrence) => void;
+  onCloseAll: () => void;
+}
+
+export const DueConfirmationModal: React.FC<DueConfirmationModalProps> = ({
+  isOpen,
+  pendingItems,
+  accounts,
+  onConfirm,
+  onSkip,
+  onRemindLater,
+  onCloseAll,
+}) => {
+  const current = pendingItems[0];
+
+  const [actualAmount, setActualAmount] = useState('');
+  const [selectedAccount, setSelectedAccount] = useState('');
+  const [isProcessing, setIsProcessing] = useState(false);
+
+  useEffect(() => {
+    if (!current) return;
+    const defaultAmt =
+      current.item.amountMax && current.item.amountMax > current.item.amount
+        ? Math.round(((current.item.amount + current.item.amountMax) / 2) * 100) / 100
+        : current.item.amount;
+    setActualAmount(defaultAmt.toString());
+    setSelectedAccount(current.item.accountName || accounts[0]?.name || 'Cash');
+  }, [current?.item.id, current?.cycleKey, accounts]);
+
+  if (!isOpen || !current) return null;
+
+  const isIncome = current.item.kind === 'income';
+  const accountObj = accounts.find((a) => a.name === selectedAccount);
+  const formattedDueDate = new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(current.dueDate);
+
+  const handleConfirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = parseFloat(actualAmount);
+    if (isNaN(val) || val <= 0) return;
+
+    setIsProcessing(true);
+    try {
+      await onConfirm({
+        occurrence: current,
+        actualAmount: Math.round(val * 100) / 100,
+        accountName: selectedAccount,
+      });
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleSkip = async () => {
+    setIsProcessing(true);
+    try {
+      await onSkip(current);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="w-full max-w-md rounded-3xl border border-amber-500/30 bg-slate-900 p-6 shadow-2xl glass-panel relative overflow-hidden">
+        {/* Top ambient glow */}
+        <div
+          className={`absolute -top-20 left-1/2 -translate-x-1/2 w-64 h-40 rounded-full blur-3xl opacity-20 pointer-events-none ${
+            isIncome ? 'bg-emerald-500' : 'bg-amber-500'
+          }`}
+        />
+
+        <button
+          onClick={onCloseAll}
+          title="Close for now"
+          className="absolute right-5 top-5 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer z-10"
+        >
+          <X className="w-5 h-5" />
+        </button>
+
+        {/* Status Header */}
+        <div className="relative z-10 flex items-center gap-3 mb-4">
+          <div
+            className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+              isIncome
+                ? 'bg-emerald-500/20 text-emerald-400 ring-1 ring-emerald-500/30'
+                : 'bg-amber-500/20 text-amber-400 ring-1 ring-amber-500/30'
+            }`}
+          >
+            <BellRing className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span
+                className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full ${
+                  current.daysPastDue === 0
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                    : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                }`}
+              >
+                {current.daysPastDue === 0
+                  ? 'Due Today'
+                  : `Passed ${current.daysPastDue} ${current.daysPastDue === 1 ? 'day' : 'days'} ago`}
+              </span>
+              {pendingItems.length > 1 && (
+                <span className="text-[11px] font-semibold text-slate-400">
+                  1 of {pendingItems.length} pending
+                </span>
+              )}
+            </div>
+            <h2 className="text-lg font-extrabold text-white mt-1">
+              {isIncome ? 'Did this salary arrive?' : 'Was this bill paid?'}
+            </h2>
+          </div>
+        </div>
+
+        {/* Bill / Salary Summary Card */}
+        <div className="relative z-10 p-4 rounded-2xl bg-slate-950/70 border border-white/10 mb-5 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-base font-bold text-white flex items-center gap-2">
+                <span>{current.item.name}</span>
+                <span className="px-2 py-0.5 text-[10px] font-semibold rounded-md bg-white/5 text-slate-300 border border-white/10">
+                  {current.item.category}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-xs text-slate-400 mt-1">
+                <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                <span>Scheduled for {formattedDueDate}</span>
+              </div>
+            </div>
+            <div
+              className={`font-mono font-bold text-sm px-2.5 py-1 rounded-xl flex items-center gap-1 ${
+                isIncome
+                  ? 'bg-emerald-500/15 text-emerald-300'
+                  : 'bg-rose-500/15 text-rose-300'
+              }`}
+            >
+              {isIncome ? (
+                <ArrowDownRight className="w-3.5 h-3.5" />
+              ) : (
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              )}
+              <span>{formatRecurringAmount(current.item)}</span>
+            </div>
+          </div>
+
+          <div className="pt-2.5 border-t border-white/5 flex items-center justify-between text-xs">
+            <span className="text-slate-400">
+              {isIncome ? 'Assigned Deposit Card' : 'Assigned Payment Card'}
+            </span>
+            <div className="flex items-center gap-2 font-semibold text-slate-200">
+              <BankLogo bankIdOrName={accountObj?.bankId || selectedAccount} size="xs" />
+              <span>{selectedAccount}</span>
+            </div>
+          </div>
+
+          {current.item.durationType === 'fixed_count' && current.item.totalOccurrences && (
+            <div className="text-[11px] text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 rounded-lg px-2.5 py-1.5">
+              Installment {current.item.completedOccurrences + 1} of {current.item.totalOccurrences}
+            </div>
+          )}
+        </div>
+
+        {/* Confirm Form (allows tweaking actual amount & card) */}
+        <form onSubmit={handleConfirm} className="relative z-10 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                {isIncome ? 'Actual Amount Received (₱)' : 'Actual Amount Paid (₱)'}
+              </label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-mono text-sm">
+                  ₱
+                </span>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  value={actualAmount}
+                  onChange={(e) => setActualAmount(e.target.value)}
+                  className="w-full pl-7 pr-3 py-2.5 rounded-xl bg-slate-800/90 border border-white/10 text-white font-mono text-sm font-bold focus:outline-none focus:border-emerald-500/50"
+                />
+              </div>
+              {current.item.amountMax && current.item.amountMax > current.item.amount && (
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Est. {formatCurrency(current.item.amount)} – {formatCurrency(current.item.amountMax)}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                {isIncome ? 'Credit Account' : 'Charged Account'}
+              </label>
+              <select
+                value={selectedAccount}
+                onChange={(e) => setSelectedAccount(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl bg-slate-800/90 border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-emerald-500/50"
+              >
+                {accounts.map((acc) => (
+                  <option key={acc.id} value={acc.name}>
+                    {acc.name} ({formatCurrency(acc.balance)})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={isProcessing}
+            className="w-full py-3.5 px-4 rounded-2xl font-bold text-sm bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 flex items-center justify-center gap-2 transition shadow-lg shadow-emerald-500/20 cursor-pointer"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>
+              {isProcessing
+                ? 'Updating balance...'
+                : isIncome
+                ? `Yes, Received — Credit ${selectedAccount}`
+                : `Yes, Paid — Deduct from ${selectedAccount}`}
+            </span>
+          </button>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={() => onRemindLater(current)}
+              className="py-2.5 px-3 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <Clock className="w-3.5 h-3.5 text-amber-400" />
+              <span>Not Yet (Later)</span>
+            </button>
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={handleSkip}
+              className="py-2.5 px-3 rounded-xl text-xs font-semibold bg-slate-800/60 hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <SkipForward className="w-3.5 h-3.5" />
+              <span>Skip This Cycle</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

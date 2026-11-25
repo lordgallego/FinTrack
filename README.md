@@ -1,14 +1,18 @@
 # FinTrack — Smart Philippine Expense & Account Tracker
 
-A modern personal finance web application tailored for Philippine accounts (**Landbank**, **MariBank**, **GoTyme**, and **Cash**), powered by **Supabase** (Google OAuth + Row Level Security) and integrated with **Telegram** via **Activepieces**.
+A modern personal finance web application tailored for Philippine accounts (**Cash**, **Landbank**, **GCash**, plus 17+ major PH banks & e-wallets with official logos), powered by **Supabase** (Auth + Row Level Security) and integrated with **Telegram** via **Activepieces**.
 
 ---
 
 ## 🚀 Features
 
-* **Philippine Accounts Hub:**
-  * Real-time balance and outflow tracking for **Landbank**, **MariBank**, **GoTyme**, and physical **Cash**.
-  * Quick-edit balance calibration directly from each account card.
+* **Philippine Account Cards Hub:**
+  * Default cards for **Cash**, **Landbank**, and **GCash**, plus an **Add Account Card** flow with 20 major Philippine banks & e-wallets (BDO, BPI, Maya, Metrobank, UnionBank, RCBC, Security Bank, Chinabank, PNB, EastWest, GoTyme, MariBank/SeaBank, CIMB, Tonik, OwnBank, PSBank, Coins.ph, and Custom) with official bank logos.
+  * Quick-edit balance calibration directly from each card.
+* **Salary Income & Recurring Bills with Due-Date Confirmation:**
+  * Track recurring bills (exact or variable estimated ranges like `₱1,700–₱1,800`), due days/dates, charged account cards, and durations (Ongoing, Fixed Installments, or Until End Date).
+  * Schedule regular paydays or log salary income immediately when it comes in.
+  * **Automatic Due Confirmation Popup:** Once a bill's due date (or salary payday) passes, FinTrack pops up a confirmation prompt so you can verify the actual amount paid and deduct/credit the assigned account card.
 * **Smart Telegram Integration:**
   * Connect your Telegram bot with a 1-click deep link (`/start <user_id>`).
   * Supports natural language expense logging processed through Activepieces + Gemini AI.

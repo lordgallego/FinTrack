@@ -1,25 +1,37 @@
-import React, { useState } from 'react';
-import { Search, Filter, Trash2, ArrowUpRight, ArrowDownRight, RefreshCw, MessageSquare } from 'lucide-react';
-import { Transaction, AccountName } from '../types';
+import React, { useState, useMemo } from 'react';
+import { Search, Trash2, ArrowUpRight, ArrowDownRight, RefreshCw, MessageSquare } from 'lucide-react';
+import { Account, Transaction } from '../types';
 import { formatCurrency, formatDate } from '../lib/formatters';
+import { BankLogo } from './BankLogo';
 
 interface TransactionListProps {
   transactions: Transaction[];
+  accounts: Account[];
   onDeleteTransaction: (id: string) => void;
 }
 
 export const TransactionList: React.FC<TransactionListProps> = ({
   transactions,
+  accounts,
   onDeleteTransaction,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedAccount, setSelectedAccount] = useState<string>('all');
   const [selectedIntent, setSelectedIntent] = useState<string>('all');
 
+  const accountFilterOptions = useMemo(() => {
+    const names = new Set<string>(accounts.map((a) => a.name));
+    transactions.forEach((t) => {
+      if (t.accountName) names.add(t.accountName);
+    });
+    return Array.from(names);
+  }, [accounts, transactions]);
+
   const filtered = transactions.filter((t) => {
     const matchesSearch =
       t.notes.toLowerCase().includes(searchTerm.toLowerCase()) ||
       t.category.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      t.accountName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (t.rawMessage && t.rawMessage.toLowerCase().includes(searchTerm.toLowerCase()));
 
     const matchesAccount = selectedAccount === 'all' || t.accountName === selectedAccount;
@@ -28,6 +40,9 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     return matchesSearch && matchesAccount && matchesIntent;
   });
 
+  const getBankId = (accName: string) =>
+    accounts.find((a) => a.name === accName)?.bankId || accName;
+
   return (
     <div className="p-6 rounded-3xl border border-white/10 bg-slate-900/60 glass-panel shadow-2xl space-y-5">
       {/* Header & Filter Controls */}
@@ -35,34 +50,35 @@ export const TransactionList: React.FC<TransactionListProps> = ({
         <div>
           <h2 className="text-xl font-bold text-white tracking-tight">Recent Activity</h2>
           <p className="text-xs text-slate-400">
-            Real-time feed from Telegram bot and manual entries
+            Real-time feed from confirmed bills, salary deposits, Telegram bot, and manual entries
           </p>
         </div>
 
-        {/* Search Input */}
-        <div className="flex items-center gap-2">
+        {/* Search & Filters */}
+        <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search expenses..."
+              placeholder="Search transactions..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-9 pr-3 py-1.5 text-xs rounded-xl bg-slate-800/80 border border-white/10 text-slate-100 placeholder-slate-400 focus:outline-none focus:border-emerald-500/50 w-48 sm:w-64 transition"
+              className="pl-9 pr-3 py-1.5 text-xs rounded-xl bg-slate-800/80 border border-white/10 text-slate-100 placeholder-slate-400 focus:outline-none focus:border-emerald-500/50 w-44 sm:w-56 transition"
             />
           </div>
 
-          {/* Account Filter */}
+          {/* Dynamic Account Filter */}
           <select
             value={selectedAccount}
             onChange={(e) => setSelectedAccount(e.target.value)}
             className="px-3 py-1.5 text-xs rounded-xl bg-slate-800/80 border border-white/10 text-slate-200 focus:outline-none focus:border-emerald-500/50"
           >
             <option value="all">All Accounts</option>
-            <option value="Landbank">Landbank</option>
-            <option value="Maribank">Maribank</option>
-            <option value="GoTyme">GoTyme</option>
-            <option value="Cash">Cash</option>
+            {accountFilterOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
           </select>
 
           {/* Type Filter */}
@@ -112,7 +128,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                   </div>
 
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-sm text-white truncate">
                         {t.notes || t.category || 'Transaction'}
                       </span>
@@ -129,8 +145,11 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
-                      <span className="font-medium text-slate-300">{t.accountName}</span>
+                    <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-1">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
+                        <BankLogo bankIdOrName={getBankId(t.accountName)} size="xs" />
+                        <span>{t.accountName}</span>
+                      </span>
                       <span>•</span>
                       <span>{formatDate(t.createdAt)}</span>
                     </div>
@@ -162,7 +181,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                   <button
                     onClick={() => onDeleteTransaction(t.id)}
                     title="Delete record"
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition opacity-0 group-hover:opacity-100"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition opacity-0 group-hover:opacity-100 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -175,4 +194,3 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     </div>
   );
 };
-

@@ -1,7 +1,8 @@
 import React from 'react';
-import { PieChart, Layers, Tag } from 'lucide-react';
+import { Layers, Tag } from 'lucide-react';
 import { Transaction, Account } from '../types';
 import { formatCurrency } from '../lib/formatters';
+import { BankLogo } from './BankLogo';
 
 interface AnalyticsSectionProps {
   transactions: Transaction[];
@@ -123,13 +124,10 @@ export const AnalyticsSection: React.FC<AnalyticsSectionProps> = ({
             const pct = totalExpense > 0 ? (spent / totalExpense) * 100 : 0;
 
             return (
-              <div key={acc.name} className="space-y-1.5">
+              <div key={acc.id} className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-slate-200 flex items-center gap-2">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full"
-                      style={{ backgroundColor: acc.color }}
-                    />
+                    <BankLogo bankIdOrName={acc.bankId || acc.name} size="xs" />
                     {acc.name}
                   </span>
                   <div className="flex items-center gap-2 font-mono text-slate-300">

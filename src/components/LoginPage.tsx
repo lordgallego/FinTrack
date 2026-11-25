@@ -251,24 +251,24 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onSwitchToSignUp 
           {/* Supported Accounts Pills */}
           <div className="mt-6 pt-5 border-t border-white/5">
             <div className="text-[10px] uppercase font-bold tracking-widest text-slate-400 mb-3 text-center">
-              Supported Accounts
+              Default &amp; Supported PH Accounts
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-950/60 border border-white/5 text-slate-300">
-                <Building2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <Wallet className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="font-semibold text-xs">Cash</span>
+              </div>
+              <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-950/60 border border-white/5 text-slate-300">
+                <Building2 className="w-3.5 h-3.5 text-green-400 shrink-0" />
                 <span className="font-semibold text-xs">Landbank</span>
               </div>
               <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-950/60 border border-white/5 text-slate-300">
-                <Landmark className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                <span className="font-semibold text-xs">MariBank</span>
+                <Smartphone className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                <span className="font-semibold text-xs">GCash</span>
               </div>
               <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-950/60 border border-white/5 text-slate-300">
-                <Smartphone className="w-3.5 h-3.5 text-violet-400 shrink-0" />
-                <span className="font-semibold text-xs">GoTyme</span>
-              </div>
-              <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-950/60 border border-white/5 text-slate-300">
-                <Wallet className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-                <span className="font-semibold text-xs">Cash</span>
+                <Landmark className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span className="font-semibold text-xs">+17 PH Banks</span>
               </div>
             </div>
           </div>

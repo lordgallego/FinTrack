@@ -1,20 +1,26 @@
 import React from 'react';
-import { TrendingDown, TrendingUp, PiggyBank, ArrowDownRight, ArrowUpRight } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
+import { Account } from '../types';
 import { formatCurrency } from '../lib/formatters';
 
 interface TotalNetWorthProps {
   totalBalance: number;
   totalIncome: number;
   totalExpense: number;
+  accounts: Account[];
 }
 
 export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
   totalBalance,
   totalIncome,
   totalExpense,
+  accounts,
 }) => {
-  const netSavings = totalIncome - totalExpense;
-  const savingsRate = totalIncome > 0 ? Math.round((netSavings / totalIncome) * 100) : 0;
+  const accountSummary =
+    accounts.length > 0
+      ? accounts.slice(0, 4).map((a) => a.name).join(', ') +
+        (accounts.length > 4 ? ` +${accounts.length - 4} more` : '')
+      : 'Cash, Landbank, and GCash';
 
   return (
     <div className="p-6 rounded-3xl border border-white/10 bg-gradient-to-r from-slate-900 via-slate-900/90 to-slate-950 glass-panel shadow-2xl relative overflow-hidden">
@@ -27,7 +33,8 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
         <div className="md:col-span-2 space-y-1">
           <div className="flex items-center gap-2">
             <span className="text-xs uppercase tracking-wider font-bold text-slate-400">
-              Total Net Worth (Across 4 Accounts)
+              Total Net Worth (Across {accounts.length}{' '}
+              {accounts.length === 1 ? 'Account' : 'Accounts'})
             </span>
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
           </div>
@@ -35,7 +42,7 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
             {formatCurrency(totalBalance)}
           </div>
           <p className="text-xs text-slate-400 pt-1">
-            Real-time balance across Landbank, Maribank, GoTyme, and On-Hand Cash
+            Real-time balance across {accountSummary}
           </p>
         </div>
 
@@ -51,7 +58,7 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
             <div className="text-lg font-bold text-white font-mono">
               +{formatCurrency(totalIncome)}
             </div>
-            <div className="text-[11px] text-emerald-400 font-medium">Recorded Income</div>
+            <div className="text-[11px] text-emerald-400 font-medium">Salary &amp; Income</div>
           </div>
         </div>
 
@@ -67,11 +74,10 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
             <div className="text-lg font-bold text-white font-mono">
               -{formatCurrency(totalExpense)}
             </div>
-            <div className="text-[11px] text-rose-400 font-medium">Logged Expenses</div>
+            <div className="text-[11px] text-rose-400 font-medium">Bills &amp; Expenses</div>
           </div>
         </div>
       </div>
     </div>
   );
 };
-
