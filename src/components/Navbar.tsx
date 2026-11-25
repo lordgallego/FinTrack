@@ -41,7 +41,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               </span>
             </div>
             <p className="text-[11px] text-slate-400 -mt-0.5 hidden md:block truncate">
-              Cash • Landbank • GCash + PH Banks
+              Cash • Landbank • GCash • MariBank + PH Banks
             </p>
           </div>
         </div>

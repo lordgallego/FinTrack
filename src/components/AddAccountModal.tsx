@@ -34,17 +34,40 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
   existingAccountNames,
   onAddAccount,
 }) => {
-  const [selectedBank, setSelectedBank] = useState<PHBankOption>(
-    PH_BANKS.find((b) => b.id === 'bpi') || PH_BANKS[0]
-  );
+  const defaultSuggested = useMemo(() => {
+    const lowerExisting = new Set(existingAccountNames.map((n) => n.trim().toLowerCase()));
+    const maribank = PH_BANKS.find((b) => b.id === 'maribank');
+    if (maribank && !lowerExisting.has('maribank')) return maribank;
+    return PH_BANKS.find((b) => !lowerExisting.has(b.name.toLowerCase())) || PH_BANKS[0];
+  }, [existingAccountNames]);
+
+  const [selectedBank, setSelectedBank] = useState<PHBankOption>(defaultSuggested);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [bankSearch, setBankSearch] = useState('');
-  const [nickname, setNickname] = useState('BPI');
-  const [accountType, setAccountType] = useState('Savings Account');
+  const [nickname, setNickname] = useState(defaultSuggested.name);
+  const [accountType, setAccountType] = useState(
+    defaultSuggested.category === 'Digital Bank' ? 'Digital Bank' : 'Savings Account'
+  );
   const [balance, setBalance] = useState('');
   const [last4, setLast4] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    setSelectedBank(defaultSuggested);
+    setNickname(defaultSuggested.id === 'custom' ? '' : defaultSuggested.name);
+    setAccountType(
+      defaultSuggested.category === 'E-Wallet'
+        ? 'E-Wallet'
+        : defaultSuggested.category === 'Digital Bank'
+        ? 'Digital Bank'
+        : defaultSuggested.category === 'Cash'
+        ? 'On-Hand Cash'
+        : 'Savings Account'
+    );
+    setError(null);
+  }, [isOpen, defaultSuggested]);
 
   const filteredBanks = useMemo(() => {
     const q = bankSearch.trim().toLowerCase();

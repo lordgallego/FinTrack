@@ -13,7 +13,7 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now()
 );
 
--- 2. Accounts table (supports Cash, Landbank, GCash + any PH bank or custom card)
+-- 2. Accounts table (supports Cash, Landbank, GCash, MariBank + any PH bank or custom card)
 create table if not exists public.accounts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users (id) on delete cascade,
@@ -79,6 +79,13 @@ create table if not exists public.recurring_items (
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
+
+-- Ensure authenticated users have table privileges (RLS policies still enforce row-level isolation)
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.profiles to authenticated;
+grant select, insert, update, delete on public.accounts to authenticated;
+grant select, insert, update, delete on public.transactions to authenticated;
+grant select, insert, update, delete on public.recurring_items to authenticated;
 
 -- 5. Enable strict Row Level Security on all tables
 alter table public.profiles enable row level security;
@@ -169,7 +176,7 @@ create policy "Users can delete own recurring items"
   on public.recurring_items for delete
   using (auth.uid() = user_id);
 
--- 6. Automatic onboarding trigger: creates profile + default accounts (Cash, Landbank, GCash)
+-- 6. Automatic onboarding trigger: creates profile + default accounts (Cash, Landbank, GCash, MariBank)
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
@@ -187,9 +194,10 @@ begin
 
   insert into public.accounts (user_id, name, bank_id, account_type, balance, currency, color, is_default)
   values
-    (new.id, 'Cash', 'cash', 'On-Hand Cash', 0, 'PHP', '#059669', true),
-    (new.id, 'Landbank', 'landbank', 'Government Bank', 0, 'PHP', '#15803d', true),
-    (new.id, 'GCash', 'gcash', 'E-Wallet', 0, 'PHP', '#007dfe', true)
+    (new.id, 'Cash', 'cash', 'On-Hand Cash', 0, 'PHP', '#10b981', true),
+    (new.id, 'Landbank', 'landbank', 'Government Bank', 0, 'PHP', '#22c55e', true),
+    (new.id, 'GCash', 'gcash', 'E-Wallet', 0, 'PHP', '#007dfe', true),
+    (new.id, 'MariBank', 'maribank', 'Digital Bank', 0, 'PHP', '#f97316', true)
   on conflict (user_id, name) do nothing;
 
   return new;
@@ -200,3 +208,6 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute procedure public.handle_new_user();
+
+-- Force PostgREST API to immediately reload schema cache so new columns & tables are recognized right away
+notify pgrst, 'reload schema';

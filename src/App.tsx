@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Navbar } from './components/Navbar';
 import { TotalNetWorth } from './components/TotalNetWorth';
 import { AccountCard } from './components/AccountCard';
@@ -11,6 +11,7 @@ import { AddAccountModal } from './components/AddAccountModal';
 import { RecurringBillsSection } from './components/RecurringBillsSection';
 import { AddRecurringModal } from './components/AddRecurringModal';
 import { DueConfirmationModal } from './components/DueConfirmationModal';
+import { BankLogo } from './components/BankLogo';
 import { LoginPage } from './components/LoginPage';
 import { SignUpPage } from './components/SignUpPage';
 import {
@@ -25,13 +26,40 @@ import {
 } from './types';
 import { supabase, isSupabaseConfigured, signOut, signInWithGoogle } from './lib/supabase';
 import { resolveBankOption, DEFAULT_BANK_IDS, PH_BANKS } from './lib/phBanks';
+import { formatCurrency } from './lib/formatters';
 import {
   getAllPendingOccurrences,
   getCycleDisplayStatus,
   startOfLocalDay,
   toCycleKey,
 } from './lib/recurringEngine';
-import { Shield, CheckCircle2, Plus, CreditCard, Database } from 'lucide-react';
+import {
+  Shield,
+  CheckCircle2,
+  Plus,
+  CreditCard,
+  Database,
+  ChevronDown,
+  Edit3,
+  Trash2,
+  RefreshCw,
+} from 'lucide-react';
+
+function isMissingSchemaError(err: any): boolean {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === '42703' ||
+    code === 'PGRST204' ||
+    code === 'PGRST205' ||
+    msg.includes('does not exist') ||
+    msg.includes('schema cache') ||
+    msg.includes('could not find the table') ||
+    msg.includes('could not find the')
+  );
+}
 
 function mapDbAccount(a: any): Account {
   const bank = resolveBankOption(a.bank_id || a.name);
@@ -88,7 +116,8 @@ export function App() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [recurringItems, setRecurringItems] = useState<RecurringItem[]>([]);
-  const [needsSchemaUpgrade, setNeedsSchemaUpgrade] = useState(false);
+  const [schemaNotice, setSchemaNotice] = useState<string | null>(null);
+  const [isOverflowOpen, setIsOverflowOpen] = useState(false);
 
   // Modal states
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -108,6 +137,8 @@ export function App() {
   const [focusedOccurrence, setFocusedOccurrence] = useState<PendingOccurrence | null>(null);
   const [snoozedKeys, setSnoozedKeys] = useState<string[]>([]);
   const lastAutoPromptKeyRef = useRef<string>('');
+  const loadingUserRef = useRef<string | null>(null);
+  const overflowDropdownRef = useRef<HTMLDivElement | null>(null);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -115,6 +146,21 @@ export function App() {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
   };
+
+  // Close overflow accounts dropdown when clicking outside
+  useEffect(() => {
+    if (!isOverflowOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        overflowDropdownRef.current &&
+        !overflowDropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsOverflowOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isOverflowOpen]);
 
   const localRecurringStorageKey = (uid: string) => `fintrack_recurring_${uid}`;
 
@@ -135,64 +181,76 @@ export function App() {
     }
   };
 
-  // Listen to Supabase Auth State changes & sync database
-  useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) {
-      setIsLoadingAuth(false);
-      return;
-    }
-    const client = supabase;
+  const loadUserData = useCallback(
+    async (userId: string, userMeta: any, email: string, force = false) => {
+      if (!isSupabaseConfigured || !supabase) return;
+      if (!force && loadingUserRef.current === userId) return;
+      loadingUserRef.current = userId;
+      const client = supabase;
 
-    const ensureDefaultAccounts = async (userId: string): Promise<Account[]> => {
-      const defaultDefs = DEFAULT_BANK_IDS.map((id) => PH_BANKS.find((b) => b.id === id)!);
+      const ensureDefaultAccounts = async (): Promise<Account[]> => {
+        const defaultDefs = DEFAULT_BANK_IDS.map((id) => PH_BANKS.find((b) => b.id === id)!);
 
-      const fullRows = defaultDefs.map((b) => ({
-        user_id: userId,
-        name: b.name,
-        bank_id: b.id,
-        account_type: b.category,
-        balance: 0,
-        currency: 'PHP',
-        color: b.color,
-        is_default: true,
-      }));
-
-      let { data, error } = await client.from('accounts').insert(fullRows).select('*');
-
-      if (error) {
-        // Fallback if database hasn't run updated schema.sql columns yet
-        setNeedsSchemaUpgrade(true);
-        const basicRows = defaultDefs.map((b) => ({
+        const fullRows = defaultDefs.map((b) => ({
           user_id: userId,
           name: b.name,
+          bank_id: b.id,
+          account_type: b.category,
           balance: 0,
           currency: 'PHP',
+          color: b.color,
+          is_default: true,
         }));
-        const fallbackRes = await client.from('accounts').insert(basicRows).select('*');
-        data = fallbackRes.data;
-      }
 
-      if (data && data.length > 0) {
-        return data.map(mapDbAccount);
-      }
+        const { error: upsertErr } = await client
+          .from('accounts')
+          .upsert(fullRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
 
-      // Client-side default fallback if insert was blocked by legacy check constraint
-      return defaultDefs.map((b) => ({
-        id: `local-${b.id}`,
-        name: b.name,
-        bankId: b.id,
-        accountType: b.category,
-        balance: 0,
-        currency: 'PHP',
-        color: b.color,
-        icon: b.id,
-        isDefault: true,
-        updatedAt: new Date().toISOString(),
-      }));
-    };
+        if (upsertErr) {
+          console.warn('Default accounts full upsert error:', upsertErr);
+          if (isMissingSchemaError(upsertErr)) {
+            setSchemaNotice(
+              `Supabase schema cache needs refresh (${upsertErr.code || 'schema'}). Run supabase/schema.sql in SQL Editor, then click Retry Sync.`
+            );
+            const basicRows = defaultDefs.map((b) => ({
+              user_id: userId,
+              name: b.name,
+              balance: 0,
+              currency: 'PHP',
+            }));
+            await client
+              .from('accounts')
+              .upsert(basicRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
+          }
+        }
 
-    const loadUserData = async (userId: string, userMeta: any, email: string) => {
+        const { data: fetched } = await client
+          .from('accounts')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: true });
+
+        if (fetched && fetched.length > 0) {
+          return fetched.map(mapDbAccount);
+        }
+
+        return defaultDefs.map((b) => ({
+          id: `local-${b.id}`,
+          name: b.name,
+          bankId: b.id,
+          accountType: b.category,
+          balance: 0,
+          currency: 'PHP',
+          color: b.color,
+          icon: b.id,
+          isDefault: true,
+          updatedAt: new Date().toISOString(),
+        }));
+      };
+
       try {
+        setSchemaNotice(null);
+
         // 1. Fetch Profile
         const { data: profile } = await client
           .from('profiles')
@@ -208,7 +266,7 @@ export function App() {
           telegramChatId: profile?.telegram_chat_id || null,
         });
 
-        // 2. Fetch Accounts (and seed default Cash, Landbank, GCash if empty)
+        // 2. Fetch Accounts (and seed Cash, Landbank, GCash, MariBank if empty)
         const { data: dbAccounts } = await client
           .from('accounts')
           .select('*')
@@ -218,7 +276,7 @@ export function App() {
         if (dbAccounts && dbAccounts.length > 0) {
           setAccounts(dbAccounts.map(mapDbAccount));
         } else {
-          const seeded = await ensureDefaultAccounts(userId);
+          const seeded = await ensureDefaultAccounts();
           setAccounts(seeded);
         }
 
@@ -252,8 +310,12 @@ export function App() {
           .order('due_day', { ascending: true });
 
         if (recurringErr) {
-          // Table may not exist yet before running updated schema.sql
-          setNeedsSchemaUpgrade(true);
+          console.warn('recurring_items fetch error:', recurringErr);
+          if (isMissingSchemaError(recurringErr)) {
+            setSchemaNotice(
+              `Supabase hasn't loaded recurring_items yet (${recurringErr.code || 'schema cache'}). Run the latest supabase/schema.sql (includes NOTIFY pgrst, 'reload schema') and click Retry Sync.`
+            );
+          }
           setRecurringItems(loadLocalRecurringFallback(userId));
         } else if (dbRecurring) {
           setRecurringItems(dbRecurring.map(mapDbRecurring));
@@ -262,8 +324,19 @@ export function App() {
         console.error('Error fetching Supabase user data:', err);
       } finally {
         setIsLoadingAuth(false);
+        loadingUserRef.current = null;
       }
-    };
+    },
+    []
+  );
+
+  // Listen to Supabase Auth State changes & sync database
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setIsLoadingAuth(false);
+      return;
+    }
+    const client = supabase;
 
     client.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
@@ -280,8 +353,9 @@ export function App() {
     const {
       data: { subscription },
     } = client.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION') return; // Handled by getSession above to prevent race condition
       if (session?.user) {
-        loadUserData(session.user.id, session.user.user_metadata, session.user.email || '');
+        loadUserData(session.user.id, session.user.user_metadata, session.user.email || '', true);
         if (event === 'SIGNED_IN') {
           showToast('Signed in successfully!');
         }
@@ -348,7 +422,29 @@ export function App() {
       subscription.unsubscribe();
       client.removeChannel(channel);
     };
-  }, []);
+  }, [loadUserData]);
+
+  // Card ordering logic:
+  // 1. Cash is ALWAYS first.
+  // 2. Remaining accounts sorted by largest balance descending.
+  // 3. Maximum of 4 cards displayed directly; any additional cards go into the Overflow dropdown.
+  const sortedAccounts = useMemo(() => {
+    return [...accounts].sort((a, b) => {
+      const aIsCash = a.bankId === 'cash' || a.name.trim().toLowerCase() === 'cash';
+      const bIsCash = b.bankId === 'cash' || b.name.trim().toLowerCase() === 'cash';
+      if (aIsCash && !bIsCash) return -1;
+      if (!aIsCash && bIsCash) return 1;
+      if (b.balance !== a.balance) return b.balance - a.balance;
+      return a.name.localeCompare(b.name);
+    });
+  }, [accounts]);
+
+  const visibleAccounts = useMemo(() => sortedAccounts.slice(0, 4), [sortedAccounts]);
+  const overflowAccounts = useMemo(() => sortedAccounts.slice(4), [sortedAccounts]);
+  const overflowTotalBalance = useMemo(
+    () => overflowAccounts.reduce((sum, acc) => sum + acc.balance, 0),
+    [overflowAccounts]
+  );
 
   // Compute all due-today or overdue unconfirmed bills & salaries
   const allPendingOccurrences = useMemo(
@@ -364,7 +460,7 @@ export function App() {
     [allPendingOccurrences, snoozedKeys]
   );
 
-  // Automatically pop up the Due Confirmation Modal when a due date has passed and hasn't been confirmed!
+  // Automatically pop up the Due Confirmation Modal when a due date has passed and hasn't been confirmed
   useEffect(() => {
     if (!user || isLoadingAuth || activeUnSnoozedPending.length === 0) return;
     const signature = activeUnSnoozedPending
@@ -420,33 +516,38 @@ export function App() {
         .single();
 
       if (error) {
-        setNeedsSchemaUpgrade(true);
-        // Retry with minimal schema columns if user hasn't run migration yet
-        const retry = await supabase
-          .from('accounts')
-          .insert({
-            user_id: user.id,
-            name: data.name,
-            balance: data.balance,
-            currency: 'PHP',
-          })
-          .select('*')
-          .single();
-
-        if (retry.data) {
-          setAccounts((prev) => [
-            ...prev,
-            {
-              ...optimisticAccount,
-              id: retry.data.id,
-            },
-          ]);
-          showToast(`Added ${data.name} account card!`);
-          return;
+        console.warn('Add account insert error:', error);
+        if (error.code === '23505') {
+          throw new Error(`An account named "${data.name}" already exists.`);
         }
-        throw new Error(
-          'Please run the updated supabase/schema.sql in Supabase SQL Editor to enable custom bank cards.'
-        );
+        if (isMissingSchemaError(error)) {
+          setSchemaNotice(
+            `Accounts table needs the latest columns (${error.code || 'schema'}). Run supabase/schema.sql and click Retry Sync.`
+          );
+          const retry = await supabase
+            .from('accounts')
+            .insert({
+              user_id: user.id,
+              name: data.name,
+              balance: data.balance,
+              currency: 'PHP',
+            })
+            .select('*')
+            .single();
+
+          if (retry.data) {
+            setAccounts((prev) => [
+              ...prev,
+              {
+                ...optimisticAccount,
+                id: retry.data.id,
+              },
+            ]);
+            showToast(`Added ${data.name} account card!`);
+            return;
+          }
+        }
+        throw new Error(error.message || 'Could not add account card.');
       }
 
       if (inserted) {
@@ -641,22 +742,33 @@ export function App() {
     };
 
     let savedItem: RecurringItem | null = null;
+    let usedLocalFallback = false;
 
     if (isSupabaseConfigured && supabase) {
-      const res = payload.id && !payload.id.startsWith('local-rec-')
-        ? await supabase
-            .from('recurring_items')
-            .update(dbPayload)
-            .eq('id', payload.id)
-            .eq('user_id', user.id)
-            .select('*')
-            .single()
-        : await supabase.from('recurring_items').insert(dbPayload).select('*').single();
+      const res =
+        payload.id && !payload.id.startsWith('local-rec-')
+          ? await supabase
+              .from('recurring_items')
+              .update(dbPayload)
+              .eq('id', payload.id)
+              .eq('user_id', user.id)
+              .select('*')
+              .single()
+          : await supabase.from('recurring_items').insert(dbPayload).select('*').single();
 
       if (!res.error && res.data) {
         savedItem = mapDbRecurring(res.data);
-      } else {
-        setNeedsSchemaUpgrade(true);
+        setSchemaNotice(null);
+      } else if (res.error) {
+        console.warn('recurring_items save error:', res.error);
+        if (isMissingSchemaError(res.error)) {
+          setSchemaNotice(
+            `recurring_items table not ready (${res.error.code || 'schema'}). Run supabase/schema.sql and click Retry Sync.`
+          );
+          usedLocalFallback = true;
+        } else {
+          throw new Error(res.error.message);
+        }
       }
     }
 
@@ -690,7 +802,7 @@ export function App() {
       const next = payload.id
         ? prev.map((r) => (r.id === payload.id ? savedItem! : r))
         : [...prev, savedItem!];
-      if (needsSchemaUpgrade) saveLocalRecurringFallback(user.id, next);
+      if (usedLocalFallback) saveLocalRecurringFallback(user.id, next);
       return next;
     });
 
@@ -709,7 +821,7 @@ export function App() {
 
     setRecurringItems((prev) => {
       const next = prev.filter((r) => r.id !== item.id);
-      if (needsSchemaUpgrade) saveLocalRecurringFallback(user.id, next);
+      if (schemaNotice) saveLocalRecurringFallback(user.id, next);
       return next;
     });
 
@@ -749,7 +861,7 @@ export function App() {
             }
           : r
       );
-      if (needsSchemaUpgrade) saveLocalRecurringFallback(user.id, next);
+      if (schemaNotice) saveLocalRecurringFallback(user.id, next);
       return next;
     });
 
@@ -779,7 +891,6 @@ export function App() {
     const { item, cycleKey } = occurrence;
     const isIncome = item.kind === 'income';
 
-    // 1. Log transaction and update account balance
     await handleAddTransaction({
       accountName,
       amount: actualAmount,
@@ -790,7 +901,6 @@ export function App() {
         : `${item.name} (Bill Due: ${cycleKey})`,
     });
 
-    // 2. Mark cycle as paid & increment completed count
     const nextPaid = item.paidCycles.includes(cycleKey)
       ? item.paidCycles
       : [...item.paidCycles, cycleKey];
@@ -906,6 +1016,7 @@ export function App() {
     setTransactions([]);
     setRecurringItems([]);
     setSnoozedKeys([]);
+    setSchemaNotice(null);
     lastAutoPromptKeyRef.current = '';
     localStorage.removeItem('fintrack_user');
     showToast('Signed out.');
@@ -998,21 +1109,30 @@ export function App() {
 
       {/* Main Body Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        {/* Optional reminder if Supabase DB needs the updated schema.sql */}
-        {needsSchemaUpgrade && (
-          <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200 flex items-center justify-between gap-3">
+        {/* Schema notice (only shown when a genuine missing-table/column error occurs) */}
+        {schemaNotice && (
+          <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <Database className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>
-                Run the updated <code className="font-mono text-amber-100">supabase/schema.sql</code> in your Supabase SQL Editor to sync custom bank cards and recurring bills to the cloud.
-              </span>
+              <span>{schemaNotice}</span>
             </div>
-            <button
-              onClick={() => setNeedsSchemaUpgrade(false)}
-              className="text-[11px] font-bold text-amber-300 hover:text-white shrink-0 cursor-pointer"
-            >
-              Dismiss
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => loadUserData(user.id, { full_name: user.fullName, avatar_url: user.avatarUrl }, user.email, true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/30 transition cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Retry Sync</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSchemaNotice(null)}
+                className="text-[11px] font-bold text-amber-300/80 hover:text-white cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 
@@ -1021,33 +1141,138 @@ export function App() {
           totalBalance={totalBalance}
           totalIncome={totalIncome}
           totalExpense={totalExpense}
-          accounts={accounts}
+          accounts={sortedAccounts}
         />
 
-        {/* Account Cards Grid: Cash, Landbank, GCash + Any Added PH Bank Cards */}
+        {/* Account Cards Grid: Cash always first, then Top 3 Largest Balances (Max 4 cards shown) */}
         <section className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
                 <CreditCard className="w-4 h-4 text-emerald-400" />
-                <span>Your Account Cards ({accounts.length})</span>
+                <span>
+                  Top Account Cards ({visibleAccounts.length} of {sortedAccounts.length})
+                </span>
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Default cards: Cash, Landbank, GCash — add cards for any of your other Philippine bank accounts
+                Cash is always first, followed by your highest-balance accounts (up to 4 cards)
               </p>
             </div>
 
-            <button
-              onClick={() => setIsAddAccountOpen(true)}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-emerald-500 hover:text-slate-950 text-white border border-white/15 hover:border-emerald-400 transition-all cursor-pointer"
-            >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-              <span>Add Account Card</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Overflow Dropdown when user has > 4 accounts */}
+              {overflowAccounts.length > 0 && (
+                <div className="relative" ref={overflowDropdownRef}>
+                  <button
+                    type="button"
+                    onClick={() => setIsOverflowOpen((prev) => !prev)}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-slate-100 border border-white/15 hover:border-cyan-400/50 transition cursor-pointer shadow-md"
+                  >
+                    <span>
+                      Other Accounts (+{overflowAccounts.length}) •{' '}
+                      <span className="font-mono text-emerald-400">
+                        {formatCurrency(overflowTotalBalance)}
+                      </span>
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-400 transition-transform ${
+                        isOverflowOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {isOverflowOpen && (
+                    <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-2xl z-30 overflow-hidden animate-in fade-in duration-150">
+                      <div className="px-4 py-3 border-b border-white/10 bg-slate-950/60 flex items-center justify-between">
+                        <div>
+                          <div className="text-xs font-bold text-white">
+                            Additional Account Balances
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            Cards automatically promote to Top 4 when balance grows
+                          </div>
+                        </div>
+                        <span className="font-mono text-xs font-bold text-emerald-400">
+                          {formatCurrency(overflowTotalBalance)}
+                        </span>
+                      </div>
+
+                      <div className="max-h-72 overflow-y-auto divide-y divide-white/5">
+                        {overflowAccounts.map((acc) => (
+                          <div
+                            key={acc.id}
+                            className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <BankLogo bankIdOrName={acc.bankId || acc.name} size="sm" />
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                                  <span>{acc.name}</span>
+                                  {acc.last4 && (
+                                    <span className="font-mono text-[10px] text-slate-400">
+                                      ••{acc.last4}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-slate-400 truncate">
+                                  {acc.accountType}
+                                  {(accountExpenses[acc.name] || 0) > 0 &&
+                                    ` • Spent -${formatCurrency(accountExpenses[acc.name])}`}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <div className="text-right">
+                                <div className="font-mono text-xs font-extrabold text-white">
+                                  {formatCurrency(acc.balance)}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                title="Edit Balance"
+                                onClick={() => {
+                                  setIsOverflowOpen(false);
+                                  setEditingAccount(acc);
+                                }}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              {!acc.isDefault && (
+                                <button
+                                  type="button"
+                                  title="Remove Card"
+                                  onClick={() => handleDeleteAccount(acc)}
+                                  className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Add Account Card Button */}
+              <button
+                type="button"
+                onClick={() => setIsAddAccountOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-emerald-500 hover:text-slate-950 text-white border border-white/15 hover:border-emerald-400 transition-all cursor-pointer"
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+                <span>Add Account Card</span>
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {accounts.map((acc) => (
+          {/* Strictly max 4 cards displayed in the grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {visibleAccounts.map((acc) => (
               <AccountCard
                 key={acc.id}
                 account={acc}
@@ -1058,31 +1283,33 @@ export function App() {
               />
             ))}
 
-            {/* Add New Card Slot */}
-            <button
-              type="button"
-              onClick={() => setIsAddAccountOpen(true)}
-              className="min-h-[210px] p-5 rounded-2xl border-2 border-dashed border-white/15 hover:border-emerald-400/60 bg-slate-900/40 hover:bg-emerald-500/[0.06] flex flex-col items-center justify-center gap-3 text-slate-400 hover:text-emerald-300 transition-all group cursor-pointer"
-            >
-              <div className="w-12 h-12 rounded-2xl bg-white/5 group-hover:bg-emerald-500/20 border border-white/10 group-hover:border-emerald-400/40 flex items-center justify-center transition">
-                <Plus className="w-6 h-6" />
-              </div>
-              <div className="text-center">
-                <div className="text-sm font-bold text-slate-200 group-hover:text-white">
-                  Add Account Card
+            {/* Only show inline dashed Add Card tile when user has fewer than 4 cards */}
+            {visibleAccounts.length < 4 && (
+              <button
+                type="button"
+                onClick={() => setIsAddAccountOpen(true)}
+                className="min-h-[220px] p-6 rounded-2xl border-2 border-dashed border-white/15 hover:border-emerald-400/60 bg-slate-900/40 hover:bg-emerald-500/[0.06] flex flex-col items-center justify-center gap-3 text-slate-400 hover:text-emerald-300 transition-all group cursor-pointer"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-white/5 group-hover:bg-emerald-500/20 border border-white/10 group-hover:border-emerald-400/40 flex items-center justify-center transition">
+                  <Plus className="w-6 h-6" />
                 </div>
-                <div className="text-[11px] text-slate-400 mt-0.5">
-                  BDO, BPI, Maya, GoTyme, UnionBank &amp; 15+ more
+                <div className="text-center">
+                  <div className="text-sm font-bold text-slate-200 group-hover:text-white">
+                    Add Account Card
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    MariBank, BDO, BPI, Maya, GoTyme &amp; 15+ more
+                  </div>
                 </div>
-              </div>
-            </button>
+              </button>
+            )}
           </div>
         </section>
 
-        {/* Recurring Bills & Salary Schedule Section (spreadsheet-inspired + auto due checks) */}
+        {/* Recurring Bills & Salary Schedule Section */}
         <RecurringBillsSection
           recurringItems={recurringItems}
-          accounts={accounts}
+          accounts={sortedAccounts}
           pendingOccurrences={allPendingOccurrences}
           onAddNew={(kind) => {
             setEditingRecurring(null);
@@ -1106,12 +1333,12 @@ export function App() {
         />
 
         {/* Visual Analytics: Spending by Category & Outflow by Account */}
-        <AnalyticsSection transactions={transactions} accounts={accounts} />
+        <AnalyticsSection transactions={transactions} accounts={sortedAccounts} />
 
         {/* Transactions Table / Activity Feed */}
         <TransactionList
           transactions={transactions}
-          accounts={accounts}
+          accounts={sortedAccounts}
           onDeleteTransaction={handleDeleteTransaction}
         />
       </main>
@@ -1137,7 +1364,7 @@ export function App() {
 
       <AddTransactionModal
         isOpen={isAddModalOpen}
-        accounts={accounts}
+        accounts={sortedAccounts}
         initialIntent={addModalPreset.intent}
         initialCategory={addModalPreset.category}
         onClose={() => setIsAddModalOpen(false)}
@@ -1154,7 +1381,7 @@ export function App() {
         isOpen={isRecurringModalOpen}
         initialKind={recurringModalKind}
         editingItem={editingRecurring}
-        accounts={accounts}
+        accounts={sortedAccounts}
         onClose={() => {
           setIsRecurringModalOpen(false);
           setEditingRecurring(null);
@@ -1165,7 +1392,7 @@ export function App() {
       <DueConfirmationModal
         isOpen={isDueModalOpen}
         pendingItems={modalPendingQueue}
-        accounts={accounts}
+        accounts={sortedAccounts}
         onConfirm={handleConfirmOccurrence}
         onSkip={handleSkipOccurrence}
         onRemindLater={handleRemindLater}

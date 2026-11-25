@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <rect width="256" height="256" rx="56" fill="url(#cashGrad)"/>
+  <rect x="34" y="64" width="188" height="128" rx="22" fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.45)" stroke-width="8"/>
+  <circle cx="128" cy="128" r="38" fill="rgba(255,255,255,0.22)" stroke="rgba(255,255,255,0.65)" stroke-width="6"/>
+  <text x="128" y="143" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="48" font-weight="800" fill="#ffffff">₱</text>
+  <circle cx="62" cy="92" r="7" fill="rgba(255,255,255,0.55)"/>
+  <circle cx="194" cy="164" r="7" fill="rgba(255,255,255,0.55)"/>
+  <defs>
+    <linearGradient id="cashGrad" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#10B981"/>
+      <stop offset="1" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+</svg>

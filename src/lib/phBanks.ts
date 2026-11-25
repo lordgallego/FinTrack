@@ -1,13 +1,23 @@
+import type { GradientVariant } from '@/components/ui/gradient-card';
+
 export interface PHBankOption {
   id: string;
   name: string;
   fullName: string;
   shortCode: string;
-  category: 'Cash' | 'Government Bank' | 'Universal Bank' | 'Digital Bank' | 'E-Wallet' | 'Thrift Bank' | 'Custom';
+  category:
+    | 'Cash'
+    | 'Government Bank'
+    | 'Universal Bank'
+    | 'Digital Bank'
+    | 'E-Wallet'
+    | 'Thrift Bank'
+    | 'Custom';
   color: string;
+  gradient: GradientVariant;
   accentGradient: string;
   borderColor: string;
-  logoPath?: string;
+  logoPath: string;
   isDefault?: boolean;
 }
 
@@ -18,9 +28,11 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'Physical Cash & Wallet',
     shortCode: 'PHP',
     category: 'Cash',
-    color: '#059669',
+    color: '#10b981',
+    gradient: 'green',
     accentGradient: 'from-emerald-950/70 via-slate-900 to-slate-950',
     borderColor: 'border-emerald-500/35 hover:border-emerald-400/70',
+    logoPath: '/banks/cash.svg',
     isDefault: true,
   },
   {
@@ -29,7 +41,8 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'Land Bank of the Philippines',
     shortCode: 'LBP',
     category: 'Government Bank',
-    color: '#15803d',
+    color: '#22c55e',
+    gradient: 'green',
     accentGradient: 'from-green-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-green-500/35 hover:border-green-400/70',
     logoPath: '/banks/landbank.png',
@@ -42,9 +55,23 @@ export const PH_BANKS: PHBankOption[] = [
     shortCode: 'GC',
     category: 'E-Wallet',
     color: '#007dfe',
+    gradient: 'blue',
     accentGradient: 'from-blue-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-blue-500/35 hover:border-blue-400/70',
     logoPath: '/banks/gcash.png',
+    isDefault: true,
+  },
+  {
+    id: 'maribank',
+    name: 'MariBank',
+    fullName: 'MariBank PH (SeaBank)',
+    shortCode: 'MB',
+    category: 'Digital Bank',
+    color: '#f97316',
+    gradient: 'orange',
+    accentGradient: 'from-amber-950/70 via-slate-900 to-slate-950',
+    borderColor: 'border-orange-500/35 hover:border-orange-400/70',
+    logoPath: '/banks/maribank.png',
     isDefault: true,
   },
   {
@@ -54,9 +81,22 @@ export const PH_BANKS: PHBankOption[] = [
     shortCode: 'MAYA',
     category: 'Digital Bank',
     color: '#00b875',
+    gradient: 'green',
     accentGradient: 'from-teal-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-teal-500/35 hover:border-teal-400/70',
     logoPath: '/banks/maya.png',
+  },
+  {
+    id: 'gotyme',
+    name: 'GoTyme',
+    fullName: 'GoTyme Bank',
+    shortCode: 'GTB',
+    category: 'Digital Bank',
+    color: '#06b6d4',
+    gradient: 'cyan',
+    accentGradient: 'from-cyan-950/75 via-slate-900 to-slate-950',
+    borderColor: 'border-cyan-500/35 hover:border-cyan-400/70',
+    logoPath: '/banks/gotyme.png',
   },
   {
     id: 'bdo',
@@ -64,7 +104,8 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'BDO Unibank',
     shortCode: 'BDO',
     category: 'Universal Bank',
-    color: '#0038a8',
+    color: '#2563eb',
+    gradient: 'blue',
     accentGradient: 'from-indigo-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-indigo-500/35 hover:border-indigo-400/70',
     logoPath: '/banks/bdo.png',
@@ -75,7 +116,8 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'Bank of the Philippine Islands',
     shortCode: 'BPI',
     category: 'Universal Bank',
-    color: '#b11116',
+    color: '#e11d48',
+    gradient: 'red',
     accentGradient: 'from-rose-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-rose-500/35 hover:border-rose-400/70',
     logoPath: '/banks/bpi.png',
@@ -86,7 +128,8 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'Metropolitan Bank & Trust Co.',
     shortCode: 'MBTC',
     category: 'Universal Bank',
-    color: '#0046ad',
+    color: '#0284c7',
+    gradient: 'blue',
     accentGradient: 'from-sky-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-sky-500/35 hover:border-sky-400/70',
     logoPath: '/banks/metrobank.png',
@@ -97,7 +140,8 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'UnionBank of the Philippines',
     shortCode: 'UBP',
     category: 'Universal Bank',
-    color: '#ea580c',
+    color: '#f97316',
+    gradient: 'orange',
     accentGradient: 'from-orange-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-orange-500/35 hover:border-orange-400/70',
     logoPath: '/banks/unionbank.png',
@@ -109,6 +153,7 @@ export const PH_BANKS: PHBankOption[] = [
     shortCode: 'RCBC',
     category: 'Universal Bank',
     color: '#005eb8',
+    gradient: 'blue',
     accentGradient: 'from-blue-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-blue-500/35 hover:border-blue-400/70',
     logoPath: '/banks/rcbc.png',
@@ -119,7 +164,8 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'Security Bank Corporation',
     shortCode: 'SBC',
     category: 'Universal Bank',
-    color: '#0284c7',
+    color: '#0ea5e9',
+    gradient: 'blue',
     accentGradient: 'from-sky-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-sky-500/35 hover:border-sky-400/70',
     logoPath: '/banks/securitybank.png',
@@ -130,7 +176,8 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'China Banking Corporation',
     shortCode: 'CBC',
     category: 'Universal Bank',
-    color: '#c8102e',
+    color: '#ef4444',
+    gradient: 'red',
     accentGradient: 'from-red-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-red-500/35 hover:border-red-400/70',
     logoPath: '/banks/chinabank.png',
@@ -141,7 +188,8 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'Philippine National Bank',
     shortCode: 'PNB',
     category: 'Universal Bank',
-    color: '#1e3a8a',
+    color: '#3b82f6',
+    gradient: 'blue',
     accentGradient: 'from-indigo-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-indigo-500/35 hover:border-indigo-400/70',
     logoPath: '/banks/pnb.png',
@@ -152,32 +200,11 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'EastWest Bank',
     shortCode: 'EWB',
     category: 'Universal Bank',
-    color: '#7c3aed',
+    color: '#8b5cf6',
+    gradient: 'purple',
     accentGradient: 'from-purple-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-purple-500/35 hover:border-purple-400/70',
     logoPath: '/banks/eastwest.png',
-  },
-  {
-    id: 'gotyme',
-    name: 'GoTyme',
-    fullName: 'GoTyme Bank',
-    shortCode: 'GTB',
-    category: 'Digital Bank',
-    color: '#06b6d4',
-    accentGradient: 'from-cyan-950/75 via-slate-900 to-slate-950',
-    borderColor: 'border-cyan-500/35 hover:border-cyan-400/70',
-    logoPath: '/banks/gotyme.png',
-  },
-  {
-    id: 'maribank',
-    name: 'MariBank',
-    fullName: 'MariBank PH (SeaBank)',
-    shortCode: 'MB',
-    category: 'Digital Bank',
-    color: '#f97316',
-    accentGradient: 'from-amber-950/70 via-slate-900 to-slate-950',
-    borderColor: 'border-orange-500/35 hover:border-orange-400/70',
-    logoPath: '/banks/maribank.png',
   },
   {
     id: 'cimb',
@@ -186,6 +213,7 @@ export const PH_BANKS: PHBankOption[] = [
     shortCode: 'CIMB',
     category: 'Digital Bank',
     color: '#dc2626',
+    gradient: 'red',
     accentGradient: 'from-red-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-red-500/35 hover:border-red-400/70',
     logoPath: '/banks/cimb.png',
@@ -196,7 +224,8 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'Tonik Digital Bank',
     shortCode: 'TNK',
     category: 'Digital Bank',
-    color: '#8b5cf6',
+    color: '#a855f7',
+    gradient: 'purple',
     accentGradient: 'from-violet-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-violet-500/35 hover:border-violet-400/70',
     logoPath: '/banks/tonik.png',
@@ -207,7 +236,8 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'OwnBank Philippines',
     shortCode: 'OWN',
     category: 'Digital Bank',
-    color: '#2563eb',
+    color: '#3b82f6',
+    gradient: 'blue',
     accentGradient: 'from-blue-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-blue-500/35 hover:border-blue-400/70',
     logoPath: '/banks/ownbank.png',
@@ -218,7 +248,8 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'Philippine Savings Bank',
     shortCode: 'PSB',
     category: 'Thrift Bank',
-    color: '#1d4ed8',
+    color: '#2563eb',
+    gradient: 'blue',
     accentGradient: 'from-blue-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-blue-500/35 hover:border-blue-400/70',
     logoPath: '/banks/psbank.png',
@@ -229,7 +260,8 @@ export const PH_BANKS: PHBankOption[] = [
     fullName: 'Coins.ph E-Wallet',
     shortCode: 'COIN',
     category: 'E-Wallet',
-    color: '#3b82f6',
+    color: '#0ea5e9',
+    gradient: 'cyan',
     accentGradient: 'from-sky-950/75 via-slate-900 to-slate-950',
     borderColor: 'border-sky-500/35 hover:border-sky-400/70',
     logoPath: '/banks/coinsph.png',
@@ -241,12 +273,14 @@ export const PH_BANKS: PHBankOption[] = [
     shortCode: 'BANK',
     category: 'Custom',
     color: '#6366f1',
+    gradient: 'gray',
     accentGradient: 'from-slate-800/80 via-slate-900 to-slate-950',
     borderColor: 'border-slate-500/35 hover:border-slate-400/70',
+    logoPath: '/banks/custom.svg',
   },
 ];
 
-export const DEFAULT_BANK_IDS = ['cash', 'landbank', 'gcash'] as const;
+export const DEFAULT_BANK_IDS = ['cash', 'landbank', 'gcash', 'maribank'] as const;
 
 export function resolveBankOption(bankIdOrName?: string | null): PHBankOption {
   if (!bankIdOrName) {
@@ -254,11 +288,9 @@ export function resolveBankOption(bankIdOrName?: string | null): PHBankOption {
   }
   const normalized = bankIdOrName.trim().toLowerCase();
 
-  // Direct id match
   const byId = PH_BANKS.find((b) => b.id === normalized);
   if (byId) return byId;
 
-  // Direct or partial name match
   const byName = PH_BANKS.find(
     (b) =>
       b.name.toLowerCase() === normalized ||
@@ -268,8 +300,9 @@ export function resolveBankOption(bankIdOrName?: string | null): PHBankOption {
   );
   if (byName) return byName;
 
-  // Common aliases
-  if (normalized.includes('seabank')) return PH_BANKS.find((b) => b.id === 'maribank')!;
+  if (normalized.includes('seabank') || normalized.includes('maribank')) {
+    return PH_BANKS.find((b) => b.id === 'maribank')!;
+  }
   if (normalized.includes('paymaya')) return PH_BANKS.find((b) => b.id === 'maya')!;
   if (normalized.includes('cbc')) return PH_BANKS.find((b) => b.id === 'chinabank')!;
 

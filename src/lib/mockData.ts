@@ -37,6 +37,18 @@ export const initialAccounts: Account[] = [
     isDefault: true,
     updatedAt: new Date().toISOString(),
   },
+  {
+    id: 'acc-maribank',
+    name: 'MariBank',
+    bankId: 'maribank',
+    accountType: 'Digital Bank',
+    balance: 14200.5,
+    currency: 'PHP',
+    color: '#f97316',
+    icon: 'Landmark',
+    isDefault: true,
+    updatedAt: new Date().toISOString(),
+  },
 ];
 
 export const initialTransactions: Transaction[] = [
