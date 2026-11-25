@@ -10,6 +10,8 @@ import {
   Tag,
   Clock,
   Calculator,
+  ChevronDown,
+  Trash2,
 } from 'lucide-react';
 import { Account, RecurringItem, Transaction } from '@/types';
 import { formatCurrency } from '@/lib/formatters';
@@ -32,6 +34,7 @@ interface TotalNetWorthProps {
   onOpenSalaryCalculator: () => void;
   onOpenAddModal: () => void;
   onCreditUpcomingSalary: (item: RecurringItem) => void;
+  onDeleteUpcomingSalary: (item: RecurringItem) => void;
 }
 
 const PERIOD_OPTIONS: { id: SummaryPeriod; label: string }[] = [
@@ -53,6 +56,7 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
   onOpenSalaryCalculator,
   onOpenAddModal,
   onCreditUpcomingSalary,
+  onDeleteUpcomingSalary,
 }) => {
   const today = startOfLocalDay();
   const todayStr = toCycleKey(today);
@@ -61,6 +65,7 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
   const [period, setPeriod] = useState<SummaryPeriod>('month');
   const [customStart, setCustomStart] = useState<string>(firstOfMonthStr);
   const [customEnd, setCustomEnd] = useState<string>(todayStr);
+  const [showAllUpcoming, setShowAllUpcoming] = useState<boolean>(false);
 
   // Filter transactions by selected period
   const { periodTransactions, periodLabel, periodDays } = useMemo(() => {
@@ -232,50 +237,136 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
           </div>
         </div>
 
-        {/* Upcoming Scheduled Salary Banner (when a future salary is logged ahead of payday) */}
+        {/* Upcoming Scheduled Salary Banner (expandable to view all scheduled deposits!) */}
         {upcomingSalaries.length > 0 && (
-          <div className="relative p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="p-2 rounded-xl bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 shrink-0">
-                <Clock className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center gap-1.5">
-                  <span>Upcoming Salary:</span>
-                  <span className="font-mono">{formatCurrency(upcomingSalaries[0].item.amount)}</span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-900/70 text-[11px] text-slate-700 dark:text-slate-200 border border-emerald-200/70 dark:border-white/10">
-                    <BankLogo
-                      bankIdOrName={
-                        accounts.find((a) => a.name === upcomingSalaries[0].item.accountName)?.bankId
-                      }
-                      accountName={upcomingSalaries[0].item.accountName}
-                      size="xs"
-                    />
-                    {upcomingSalaries[0].item.accountName}
-                  </span>
+          <div className="relative rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 overflow-hidden">
+            <div className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2 rounded-xl bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 shrink-0">
+                  <Clock className="w-4 h-4" />
                 </div>
-                <p className="text-[11px] text-emerald-700 dark:text-emerald-300/85 mt-0.5">
-                  {upcomingSalaries[0].item.name} • Deposits{' '}
-                  {new Intl.DateTimeFormat('en-US', {
-                    month: 'short',
-                    day: 'numeric',
-                    year: 'numeric',
-                  }).format(upcomingSalaries[0].dueDate)}{' '}
-                  ({upcomingSalaries[0].daysUntil === 1
-                    ? 'tomorrow'
-                    : `in ${upcomingSalaries[0].daysUntil} days`})
-                  {upcomingSalaries.length > 1 && ` • +${upcomingSalaries.length - 1} more scheduled`}
-                </p>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center gap-1.5">
+                    <span>Upcoming Deposit:</span>
+                    <span className="font-mono">
+                      {formatCurrency(upcomingSalaries[0].item.amount)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-900/70 text-[11px] text-slate-700 dark:text-slate-200 border border-emerald-200/70 dark:border-white/10">
+                      <BankLogo
+                        bankIdOrName={
+                          accounts.find((a) => a.name === upcomingSalaries[0].item.accountName)
+                            ?.bankId
+                        }
+                        accountName={upcomingSalaries[0].item.accountName}
+                        size="xs"
+                      />
+                      {upcomingSalaries[0].item.accountName}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-300/85 mt-0.5">
+                    {upcomingSalaries[0].item.name} • Deposits{' '}
+                    {new Intl.DateTimeFormat('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    }).format(upcomingSalaries[0].dueDate)}{' '}
+                    (
+                    {upcomingSalaries[0].daysUntil === 1
+                      ? 'tomorrow'
+                      : `in ${upcomingSalaries[0].daysUntil} days`}
+                    )
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {upcomingSalaries.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllUpcoming((prev) => !prev)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-white/80 dark:bg-slate-900/70 hover:bg-white dark:hover:bg-slate-900 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-500/30 transition cursor-pointer"
+                  >
+                    <span>
+                      {showAllUpcoming
+                        ? 'Hide'
+                        : `View all (${upcomingSalaries.length})`}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${
+                        showAllUpcoming ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onCreditUpcomingSalary(upcomingSalaries[0].item)}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer"
+                >
+                  Credit Early
+                </button>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onCreditUpcomingSalary(upcomingSalaries[0].item)}
-              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition shrink-0 cursor-pointer"
-            >
-              Credit Early
-            </button>
+            {showAllUpcoming && upcomingSalaries.length > 1 && (
+              <div className="border-t border-emerald-200/80 dark:border-emerald-500/20 divide-y divide-emerald-200/60 dark:divide-emerald-500/15 bg-white/55 dark:bg-slate-950/35">
+                {upcomingSalaries.slice(1).map((entry) => (
+                  <div
+                    key={entry.item.id}
+                    className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <BankLogo
+                        bankIdOrName={
+                          accounts.find((a) => a.name === entry.item.accountName)?.bankId
+                        }
+                        accountName={entry.item.accountName}
+                        size="xs"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
+                          <span className="truncate">{entry.item.name}</span>
+                          <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                            +{formatCurrency(entry.item.amount)}
+                          </span>
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            → {entry.item.accountName}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Deposits{' '}
+                          {new Intl.DateTimeFormat('en-US', {
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                          }).format(entry.dueDate)}{' '}
+                          ({entry.daysUntil === 1 ? 'tomorrow' : `in ${entry.daysUntil} days`})
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onCreditUpcomingSalary(entry.item)}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-100 dark:bg-emerald-500/20 hover:bg-emerald-200 dark:hover:bg-emerald-500/30 text-emerald-800 dark:text-emerald-200 transition cursor-pointer"
+                      >
+                        Credit Early
+                      </button>
+                      <button
+                        type="button"
+                        title="Delete scheduled deposit"
+                        onClick={() => onDeleteUpcomingSalary(entry.item)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

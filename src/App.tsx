@@ -1590,6 +1590,7 @@ export function App() {
           onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
           onOpenAddModal={() => openAddEntryModal('expense')}
           onCreditUpcomingSalary={handleQuickConfirmItem}
+          onDeleteUpcomingSalary={handleDeleteRecurring}
         />
 
         {/* Account Cards: Cash first, then Top 3 Largest Balances (Max 4 cards) */}
