@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, CalendarClock, Banknote, Repeat, AlertCircle } from 'lucide-react';
 import {
   Account,
@@ -29,6 +29,7 @@ const EXPENSE_CATEGORIES = [
   'Loan / Installment',
   'Rent / Housing',
   'Internet / Wifi',
+  'Child Care',
   'Insurance',
   'Savings / Investment',
   'Transportation',
@@ -74,9 +75,16 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const wasOpenRef = useRef(false);
 
+  // Only populate/reset form when modal first opens (never clear user input on background re-renders)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setError(null);
 
     if (editingItem) {

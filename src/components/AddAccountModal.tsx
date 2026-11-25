@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { X, ChevronDown, Search, Check, CreditCard, AlertCircle } from 'lucide-react';
 import { PH_BANKS, PHBankOption } from '@/lib/phBanks';
 import { BankLogo } from './BankLogo';
@@ -50,9 +50,15 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
   const [last4, setLast4] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setSelectedBank(defaultSuggested);
     setNickname(defaultSuggested.id === 'custom' ? '' : defaultSuggested.name);
     setAccountType(

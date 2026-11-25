@@ -157,6 +157,7 @@ export function App() {
   const [snoozedKeys, setSnoozedKeys] = useState<string[]>([]);
   const lastAutoPromptKeyRef = useRef<string>('');
   const loadingUserRef = useRef<string | null>(null);
+  const loadedUserIdRef = useRef<string | null>(null);
   const overflowDropdownRef = useRef<HTMLDivElement | null>(null);
 
   // In-app confirmation dialog state (replaces browser window.confirm)
@@ -385,6 +386,7 @@ export function App() {
       } catch (err) {
         console.error('Error fetching user data:', err);
       } finally {
+        loadedUserIdRef.current = userId;
         setIsLoadingAuth(false);
         loadingUserRef.current = null;
       }
@@ -415,13 +417,16 @@ export function App() {
     const {
       data: { subscription },
     } = client.auth.onAuthStateChange((event, session) => {
-      if (event === 'INITIAL_SESSION') return;
+      if (event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED') return;
       if (session?.user) {
+        // Supabase fires SIGNED_IN when refocusing a browser tab — skip reloading if the same user is already loaded
+        if (loadedUserIdRef.current === session.user.id) return;
         loadUserData(session.user.id, session.user.user_metadata, session.user.email || '', true);
         if (event === 'SIGNED_IN') {
           showToast('Signed in.');
         }
       } else {
+        loadedUserIdRef.current = null;
         setUser(null);
         setAccounts([]);
         setTransactions([]);
@@ -1313,6 +1318,7 @@ export function App() {
 
   const handleSignOut = async () => {
     await signOut();
+    loadedUserIdRef.current = null;
     setUser(null);
     setAccounts([]);
     setTransactions([]);

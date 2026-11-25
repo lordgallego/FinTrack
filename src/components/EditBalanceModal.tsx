@@ -16,11 +16,16 @@ export const EditBalanceModal: React.FC<EditBalanceModalProps> = ({
   onSave,
 }) => {
   const [balance, setBalance] = useState<string>('');
+  const lastAccountIdRef = React.useRef<string | null>(null);
 
   useEffect(() => {
-    if (account) {
-      setBalance(account.balance.toString());
+    if (!account) {
+      lastAccountIdRef.current = null;
+      return;
     }
+    if (lastAccountIdRef.current === account.id) return;
+    lastAccountIdRef.current = account.id;
+    setBalance(account.balance.toString());
   }, [account]);
 
   if (!account) return null;

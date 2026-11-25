@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   ArrowUpRight,
@@ -53,6 +53,7 @@ const commonCategories = [
   'Utilities & Bills',
   'Subscriptions',
   'Loan / Installment',
+  'Child Care',
   'Shopping',
   'Entertainment',
   'Health & Medical',
@@ -98,9 +99,17 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
   const [repeatMonthly, setRepeatMonthly] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const wasOpenRef = useRef(false);
 
+  // Only initialize defaults when transitioning from closed -> open (never wipe user input while open!)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
     setIntent(initialIntent);
     setDepositDate(todayStr);
     setRepeatMonthly(false);
@@ -117,7 +126,7 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
     } else if (accounts.length > 0 && !accounts.some((a) => a.name === accountName)) {
       setAccountName(accounts[0].name);
     }
-  }, [isOpen, initialIntent, initialCategory, accounts, todayStr]);
+  }, [isOpen, initialIntent, initialCategory, accounts, todayStr, accountName]);
 
   if (!isOpen) return null;
 

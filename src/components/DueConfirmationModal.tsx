@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   BellRing,
   CheckCircle2,
@@ -42,16 +42,24 @@ export const DueConfirmationModal: React.FC<DueConfirmationModalProps> = ({
   const [actualAmount, setActualAmount] = useState('');
   const [selectedAccount, setSelectedAccount] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const lastOccurrenceKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!current) return;
+    if (!isOpen || !current) {
+      lastOccurrenceKeyRef.current = null;
+      return;
+    }
+    const key = `${current.item.id}::${current.cycleKey}`;
+    if (lastOccurrenceKeyRef.current === key) return;
+    lastOccurrenceKeyRef.current = key;
+
     const defaultAmt =
       current.item.amountMax && current.item.amountMax > current.item.amount
         ? Math.round(((current.item.amount + current.item.amountMax) / 2) * 100) / 100
         : current.item.amount;
     setActualAmount(defaultAmt.toString());
     setSelectedAccount(current.item.accountName || accounts[0]?.name || 'Cash');
-  }, [current?.item.id, current?.cycleKey, accounts]);
+  }, [isOpen, current, accounts]);
 
   if (!isOpen || !current) return null;
 
