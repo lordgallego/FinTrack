@@ -1,11 +1,9 @@
 import React from 'react';
 import {
   Send,
-  Plus,
   LogOut,
   CheckCircle2,
   BellRing,
-  Banknote,
   Sun,
   Moon,
 } from 'lucide-react';
@@ -19,8 +17,6 @@ interface NavbarProps {
   onToggleThemeMode: () => void;
   onOpenProfileModal: () => void;
   onOpenDueReview: () => void;
-  onOpenSalaryModal: () => void;
-  onOpenAddModal: () => void;
   onOpenTelegramModal: () => void;
   onSignOut: () => void;
 }
@@ -32,8 +28,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleThemeMode,
   onOpenProfileModal,
   onOpenDueReview,
-  onOpenSalaryModal,
-  onOpenAddModal,
   onOpenTelegramModal,
   onSignOut,
 }) => {
@@ -60,7 +54,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </span>
         </div>
 
-        {/* Action Buttons & Profile */}
+        {/* Utility Controls & Profile */}
         <div className="flex items-center gap-2">
           {/* Due Bills Alert Button */}
           {pendingDueCount > 0 && (
@@ -71,8 +65,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-amber-100 dark:bg-amber-500/15 border border-amber-300 dark:border-amber-500/35 text-amber-800 dark:text-amber-300 hover:bg-amber-200/70 dark:hover:bg-amber-500/25 transition cursor-pointer"
             >
               <BellRing className="w-3.5 h-3.5 animate-pulse" />
-              <span className="hidden lg:inline">Due ({pendingDueCount})</span>
-              <span className="lg:hidden">{pendingDueCount}</span>
+              <span className="hidden sm:inline">Due ({pendingDueCount})</span>
+              <span className="sm:hidden">{pendingDueCount}</span>
             </button>
           )}
 
@@ -102,32 +96,10 @@ export const Navbar: React.FC<NavbarProps> = ({
             }`}
           >
             <Send className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-            <span className="hidden xl:inline">
-              {user?.telegramChatId ? 'Telegram' : 'Telegram'}
-            </span>
+            <span className="hidden md:inline">Telegram</span>
             {user?.telegramChatId && (
-              <CheckCircle2 className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 hidden xl:inline" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 hidden md:inline" />
             )}
-          </button>
-
-          {/* Quick Log Salary Button */}
-          <button
-            type="button"
-            onClick={onOpenSalaryModal}
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-accent/15 hover:bg-accent/25 text-accent border border-accent/30 transition-all cursor-pointer"
-          >
-            <Banknote className="w-3.5 h-3.5" />
-            <span>Salary</span>
-          </button>
-
-          {/* Quick Add Entry Button */}
-          <button
-            type="button"
-            onClick={onOpenAddModal}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-accent hover:bg-accent-hover text-accent-fg transition-all shadow-sm active:scale-95 cursor-pointer"
-          >
-            <Plus className="w-4 h-4 stroke-[2.75]" />
-            <span>Add Entry</span>
           </button>
 
           {/* Clickable Profile & Theme Trigger */}
@@ -149,11 +121,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                   {initials}
                 </div>
               )}
-              <div className="hidden lg:block text-left">
-                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[115px]">
+              <div className="hidden md:block text-left">
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[125px]">
                   {user.fullName}
                 </div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate max-w-[115px]">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate max-w-[125px]">
                   Profile &amp; Theme
                 </div>
               </div>

@@ -4,7 +4,7 @@ import { TotalNetWorth } from './components/TotalNetWorth';
 import { AccountCard } from './components/AccountCard';
 import { AnalyticsSection } from './components/AnalyticsSection';
 import { TransactionList } from './components/TransactionList';
-import { AddTransactionModal } from './components/AddTransactionModal';
+import { AddTransactionModal, ScheduledIncomeInput } from './components/AddTransactionModal';
 import { EditBalanceModal } from './components/EditBalanceModal';
 import { TelegramConnectModal } from './components/TelegramConnectModal';
 import { AddAccountModal } from './components/AddAccountModal';
@@ -12,6 +12,7 @@ import { RecurringBillsSection } from './components/RecurringBillsSection';
 import { AddRecurringModal } from './components/AddRecurringModal';
 import { DueConfirmationModal } from './components/DueConfirmationModal';
 import { ProfileModal } from './components/ProfileModal';
+import { ConfirmDialog, ConfirmDialogState } from './components/ConfirmDialog';
 import { BankLogo } from './components/BankLogo';
 import { LoginPage } from './components/LoginPage';
 import { SignUpPage } from './components/SignUpPage';
@@ -158,7 +159,22 @@ export function App() {
   const loadingUserRef = useRef<string | null>(null);
   const overflowDropdownRef = useRef<HTMLDivElement | null>(null);
 
+  // In-app confirmation dialog state (replaces browser window.confirm)
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
+  const [isConfirmProcessing, setIsConfirmProcessing] = useState(false);
+
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const runConfirmDialog = async () => {
+    if (!confirmDialog) return;
+    setIsConfirmProcessing(true);
+    try {
+      await confirmDialog.onConfirm();
+      setConfirmDialog(null);
+    } finally {
+      setIsConfirmProcessing(false);
+    }
+  };
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -718,18 +734,22 @@ export function App() {
     showToast(`Added ${data.name}.`);
   };
 
-  // Handler: Delete Account Card
-  const handleDeleteAccount = async (account: Account) => {
-    const confirmed = window.confirm(
-      `Remove "${account.name}" from your cards? Past transactions will remain in history.`
-    );
-    if (!confirmed) return;
-
-    setAccounts((prev) => prev.filter((a) => a.id !== account.id));
-    if (isSupabaseConfigured && supabase && user && !account.id.startsWith('local-')) {
-      await supabase.from('accounts').delete().eq('id', account.id).eq('user_id', user.id);
-    }
-    showToast(`Removed ${account.name}.`);
+  // Handler: Delete Account Card (uses in-app confirmation modal)
+  const handleDeleteAccount = (account: Account) => {
+    setConfirmDialog({
+      title: `Remove "${account.name}"?`,
+      message:
+        'This card will be removed from your accounts list. Past transactions will remain in your activity history.',
+      confirmLabel: 'Remove Card',
+      variant: 'danger',
+      onConfirm: async () => {
+        setAccounts((prev) => prev.filter((a) => a.id !== account.id));
+        if (isSupabaseConfigured && supabase && user && !account.id.startsWith('local-')) {
+          await supabase.from('accounts').delete().eq('id', account.id).eq('user_id', user.id);
+        }
+        showToast(`Removed ${account.name}.`);
+      },
+    });
   };
 
   // Handler: Add Transaction & Update Account Balance
@@ -739,6 +759,7 @@ export function App() {
     intent: TransactionIntent;
     category: string;
     notes: string;
+    entryDate?: string;
   }) => {
     const targetAcc = accounts.find((a) => a.name === data.accountName);
     let nextBalance = targetAcc ? targetAcc.balance : 0;
@@ -754,6 +775,12 @@ export function App() {
 
     let createdId = `tx-${Date.now()}`;
     let createdAt = new Date().toISOString();
+    if (data.entryDate) {
+      const [y, m, d] = data.entryDate.split('-').map(Number);
+      if (y && m && d) {
+        createdAt = new Date(y, m - 1, d, 12, 0, 0).toISOString();
+      }
+    }
 
     if (isSupabaseConfigured && supabase && user) {
       const { data: insertedTx } = await supabase
@@ -765,6 +792,7 @@ export function App() {
           intent: data.intent,
           category: data.category,
           notes: data.notes,
+          created_at: createdAt,
         })
         .select('*')
         .single();
@@ -794,7 +822,11 @@ export function App() {
       createdAt,
     };
 
-    setTransactions((prev) => [newTx, ...prev.filter((t) => t.id !== createdId)]);
+    setTransactions((prev) =>
+      [newTx, ...prev.filter((t) => t.id !== createdId)].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+    );
 
     setAccounts((prev) =>
       prev.map((acc) =>
@@ -813,6 +845,39 @@ export function App() {
     showToast(`${actionWord} ₱${data.amount.toLocaleString()} on ${data.accountName}.`);
   };
 
+  // Handler: Schedule a future salary deposit (e.g. logged 1 week before payday)
+  const handleScheduleFutureIncome = async (data: ScheduledIncomeInput) => {
+    const [, , dayPart] = data.depositDate.split('-').map(Number);
+    const dueDay = Math.min(31, Math.max(1, dayPart || 1));
+
+    await handleSaveRecurring({
+      name: data.name,
+      kind: 'income',
+      amount: data.amount,
+      amountMax: null,
+      accountName: data.accountName,
+      category: data.category || 'Salary',
+      recurrence: data.repeatMonthly ? 'monthly' : 'one_time',
+      dueDay,
+      secondDueDay: null,
+      startDate: data.depositDate,
+      durationType: data.repeatMonthly ? 'ongoing' : 'fixed_count',
+      totalOccurrences: data.repeatMonthly ? null : 1,
+      endDate: null,
+      paidCycles: [],
+      notes: data.notes,
+      isActive: true,
+    });
+
+    const formatted = new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+    }).format(new Date(`${data.depositDate}T12:00:00`));
+    showToast(
+      `Scheduled ₱${data.amount.toLocaleString()} to ${data.accountName} for ${formatted}.`
+    );
+  };
+
   // Handler: Direct Balance Edit
   const handleSaveBalance = async (accountId: string, newBalance: number) => {
     const rounded = Math.round(newBalance * 100) / 100;
@@ -828,40 +893,55 @@ export function App() {
     });
   };
 
-  // Handler: Delete Transaction & Revert Balance
-  const handleDeleteTransaction = async (id: string) => {
+  // Handler: Delete Transaction & Revert Balance (uses in-app confirmation modal)
+  const handleDeleteTransaction = (id: string) => {
     const target = transactions.find((t) => t.id === id);
     if (!target) return;
 
-    setTransactions((prev) => prev.filter((t) => t.id !== id));
+    const revertNote =
+      target.intent === 'expense'
+        ? ` ${formatCurrency(target.amount)} will be refunded back to ${target.accountName}.`
+        : target.intent === 'income'
+        ? ` ${formatCurrency(target.amount)} will be deducted from ${target.accountName}.`
+        : '';
 
-    const matchingAcc = accounts.find((a) => a.name === target.accountName);
-    let revertedBalance = matchingAcc ? matchingAcc.balance : 0;
+    setConfirmDialog({
+      title: 'Delete Entry?',
+      message: `Remove "${target.notes || target.category}" (${formatCurrency(target.amount)}) from ${target.accountName}?${revertNote}`,
+      confirmLabel: 'Delete Entry',
+      variant: 'danger',
+      onConfirm: async () => {
+        setTransactions((prev) => prev.filter((t) => t.id !== id));
 
-    if (matchingAcc) {
-      if (target.intent === 'expense') revertedBalance += target.amount;
-      else if (target.intent === 'income') revertedBalance -= target.amount;
-      revertedBalance = Math.round(revertedBalance * 100) / 100;
+        const matchingAcc = accounts.find((a) => a.name === target.accountName);
+        let revertedBalance = matchingAcc ? matchingAcc.balance : 0;
 
-      setAccounts((prev) =>
-        prev.map((acc) =>
-          acc.id === matchingAcc.id ? { ...acc, balance: revertedBalance } : acc
-        )
-      );
-    }
+        if (matchingAcc) {
+          if (target.intent === 'expense') revertedBalance += target.amount;
+          else if (target.intent === 'income') revertedBalance -= target.amount;
+          revertedBalance = Math.round(revertedBalance * 100) / 100;
 
-    if (isSupabaseConfigured && supabase && user) {
-      await supabase.from('transactions').delete().eq('id', id).eq('user_id', user.id);
-      if (matchingAcc && !matchingAcc.id.startsWith('local-')) {
-        await supabase
-          .from('accounts')
-          .update({ balance: revertedBalance })
-          .eq('id', matchingAcc.id)
-          .eq('user_id', user.id);
-      }
-    }
+          setAccounts((prev) =>
+            prev.map((acc) =>
+              acc.id === matchingAcc.id ? { ...acc, balance: revertedBalance } : acc
+            )
+          );
+        }
 
-    showToast('Transaction deleted.');
+        if (isSupabaseConfigured && supabase && user) {
+          await supabase.from('transactions').delete().eq('id', id).eq('user_id', user.id);
+          if (matchingAcc && !matchingAcc.id.startsWith('local-')) {
+            await supabase
+              .from('accounts')
+              .update({ balance: revertedBalance })
+              .eq('id', matchingAcc.id)
+              .eq('user_id', user.id);
+          }
+        }
+
+        showToast('Entry deleted.');
+      },
+    });
   };
 
   // Handler: Save Recurring Bill or Salary Schedule
@@ -965,27 +1045,32 @@ export function App() {
     showToast(payload.id ? `Updated ${payload.name}.` : `Saved ${payload.name}.`);
   };
 
-  // Handler: Delete Recurring Schedule
-  const handleDeleteRecurring = async (item: RecurringItem) => {
+  // Handler: Delete Recurring Schedule (uses in-app confirmation modal)
+  const handleDeleteRecurring = (item: RecurringItem) => {
     if (!user) return;
-    const confirmed = window.confirm(`Delete "${item.name}"?`);
-    if (!confirmed) return;
+    setConfirmDialog({
+      title: `Delete "${item.name}"?`,
+      message: `This will remove the ${item.kind === 'income' ? 'scheduled salary' : 'recurring bill'} from your schedule. Previously recorded transactions won't be deleted.`,
+      confirmLabel: 'Delete',
+      variant: 'danger',
+      onConfirm: async () => {
+        setRecurringItems((prev) => {
+          const next = prev.filter((r) => r.id !== item.id);
+          if (schemaNotice) saveLocalRecurringFallback(user.id, next);
+          return next;
+        });
 
-    setRecurringItems((prev) => {
-      const next = prev.filter((r) => r.id !== item.id);
-      if (schemaNotice) saveLocalRecurringFallback(user.id, next);
-      return next;
+        if (isSupabaseConfigured && supabase && !item.id.startsWith('local-rec-')) {
+          await supabase
+            .from('recurring_items')
+            .delete()
+            .eq('id', item.id)
+            .eq('user_id', user.id);
+        }
+
+        showToast(`Deleted "${item.name}".`);
+      },
     });
-
-    if (isSupabaseConfigured && supabase && !item.id.startsWith('local-rec-')) {
-      await supabase
-        .from('recurring_items')
-        .delete()
-        .eq('id', item.id)
-        .eq('user_id', user.id);
-    }
-
-    showToast(`Deleted "${item.name}".`);
   };
 
   const updateRecurringCycles = async (
@@ -1127,17 +1212,20 @@ export function App() {
     setIsDueModalOpen(true);
   };
 
-  const handleUndoPaidCycle = async (item: RecurringItem, cycleKey: string) => {
-    const confirmed = window.confirm(
-      `Unmark "${item.name}" as paid for ${cycleKey}? (Delete the transaction in Recent Activity to reverse the balance as well.)`
-    );
-    if (!confirmed) return;
-
-    await updateRecurringCycles(item, {
-      paidCycles: item.paidCycles.filter((c) => c !== cycleKey),
-      completedOccurrences: Math.max(0, item.completedOccurrences - 1),
+  const handleUndoPaidCycle = (item: RecurringItem, cycleKey: string) => {
+    setConfirmDialog({
+      title: `Unmark "${item.name}"?`,
+      message: `Unmark this ${item.kind === 'income' ? 'deposit' : 'bill'} as completed for ${cycleKey}? If you also want to reverse the balance change, delete the matching transaction in Recent Activity.`,
+      confirmLabel: 'Unmark',
+      variant: 'warning',
+      onConfirm: async () => {
+        await updateRecurringCycles(item, {
+          paidCycles: item.paidCycles.filter((c) => c !== cycleKey),
+          completedOccurrences: Math.max(0, item.completedOccurrences - 1),
+        });
+        showToast(`Unmarked ${item.name}.`);
+      },
     });
-    showToast(`Unmarked ${item.name}.`);
   };
 
   const handleUpdateTelegramId = async (chatId: number) => {
@@ -1255,8 +1343,6 @@ export function App() {
           setSnoozedKeys([]);
           setIsDueModalOpen(true);
         }}
-        onOpenSalaryModal={() => openAddEntryModal('income', 'Salary')}
-        onOpenAddModal={() => openAddEntryModal('expense')}
         onOpenTelegramModal={() => setIsTelegramModalOpen(true)}
         onSignOut={handleSignOut}
       />
@@ -1296,12 +1382,15 @@ export function App() {
           </div>
         )}
 
-        {/* Balance Overview */}
+        {/* Balance Overview, Prominent Actions & Period Summary */}
         <TotalNetWorth
           totalBalance={totalBalance}
-          totalIncome={totalIncome}
-          totalExpense={totalExpense}
           accounts={sortedAccounts}
+          transactions={transactions}
+          recurringItems={recurringItems}
+          onOpenSalaryModal={() => openAddEntryModal('income', 'Salary')}
+          onOpenAddModal={() => openAddEntryModal('expense')}
+          onCreditUpcomingSalary={handleQuickConfirmItem}
         />
 
         {/* Account Cards: Cash first, then Top 3 Largest Balances (Max 4 cards) */}
@@ -1534,6 +1623,14 @@ export function App() {
         initialCategory={addModalPreset.category}
         onClose={() => setIsAddModalOpen(false)}
         onAdd={handleAddTransaction}
+        onScheduleFutureIncome={handleScheduleFutureIncome}
+      />
+
+      <ConfirmDialog
+        dialog={confirmDialog}
+        isProcessing={isConfirmProcessing}
+        onClose={() => setConfirmDialog(null)}
+        onConfirm={runConfirmDialog}
       />
 
       <EditBalanceModal

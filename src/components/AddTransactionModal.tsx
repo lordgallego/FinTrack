@@ -1,7 +1,33 @@
 import React, { useState, useEffect } from 'react';
-import { X, ArrowUpRight, ArrowDownRight, RefreshCw } from 'lucide-react';
-import { Account, AccountName, TransactionIntent } from '@/types';
+import {
+  X,
+  ArrowUpRight,
+  ArrowDownRight,
+  RefreshCw,
+  Calendar,
+  Clock,
+  Repeat,
+} from 'lucide-react';
+import { Account, AccountName, RecurrenceFrequency, TransactionIntent } from '@/types';
 import { BankLogo } from './BankLogo';
+import {
+  diffCalendarDays,
+  formatOrdinal,
+  parseLocalDate,
+  startOfLocalDay,
+  toCycleKey,
+} from '@/lib/recurringEngine';
+
+export interface ScheduledIncomeInput {
+  name: string;
+  amount: number;
+  accountName: AccountName;
+  category: string;
+  depositDate: string; // YYYY-MM-DD
+  repeatMonthly: boolean;
+  recurrence: RecurrenceFrequency;
+  notes: string;
+}
 
 interface AddTransactionModalProps {
   isOpen: boolean;
@@ -15,7 +41,9 @@ interface AddTransactionModalProps {
     intent: TransactionIntent;
     category: string;
     notes: string;
+    entryDate?: string;
   }) => Promise<void> | void;
+  onScheduleFutureIncome: (data: ScheduledIncomeInput) => Promise<void> | void;
 }
 
 const commonCategories = [
@@ -34,6 +62,19 @@ const commonCategories = [
   'Other',
 ];
 
+function getNextOccurrenceOfDay(day: number): string {
+  const today = startOfLocalDay();
+  const thisMonthLast = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+  const candidate = new Date(today.getFullYear(), today.getMonth(), Math.min(day, thisMonthLast));
+  if (diffCalendarDays(candidate, today) >= 0) {
+    return toCycleKey(candidate);
+  }
+  const nextMonthLast = new Date(today.getFullYear(), today.getMonth() + 2, 0).getDate();
+  return toCycleKey(
+    new Date(today.getFullYear(), today.getMonth() + 1, Math.min(day, nextMonthLast))
+  );
+}
+
 export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
   isOpen,
   accounts,
@@ -41,16 +82,28 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
   initialCategory,
   onClose,
   onAdd,
+  onScheduleFutureIncome,
 }) => {
+  const today = startOfLocalDay();
+  const todayStr = toCycleKey(today);
+  const in7DaysStr = toCycleKey(
+    new Date(today.getFullYear(), today.getMonth(), today.getDate() + 7)
+  );
+
   const [intent, setIntent] = useState<TransactionIntent>(initialIntent);
   const [accountName, setAccountName] = useState<AccountName>(accounts[0]?.name || 'Cash');
   const [amount, setAmount] = useState<string>('');
   const [category, setCategory] = useState<string>(initialCategory || 'Food & Dining');
+  const [depositDate, setDepositDate] = useState<string>(todayStr);
+  const [repeatMonthly, setRepeatMonthly] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     setIntent(initialIntent);
+    setDepositDate(todayStr);
+    setRepeatMonthly(false);
     if (initialCategory) {
       setCategory(initialCategory);
     } else {
@@ -64,16 +117,27 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
     } else if (accounts.length > 0 && !accounts.some((a) => a.name === accountName)) {
       setAccountName(accounts[0].name);
     }
-  }, [isOpen, initialIntent, initialCategory, accounts]);
+  }, [isOpen, initialIntent, initialCategory, accounts, todayStr]);
 
   if (!isOpen) return null;
 
   const selectedAccount = accounts.find((a) => a.name === accountName);
+  const parsedDate = parseLocalDate(depositDate || todayStr);
+  const daysFromToday = diffCalendarDays(parsedDate, today);
+  const isFutureDeposit = intent === 'income' && daysFromToday > 0;
+  const formattedSelectedDate = new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(parsedDate);
 
   const handleIntentChange = (next: TransactionIntent) => {
     setIntent(next);
-    if (next === 'income') setCategory('Salary');
-    else if (next === 'expense' && category === 'Salary') setCategory('Food & Dining');
+    if (next === 'income') {
+      setCategory('Salary');
+    } else if (next === 'expense' && category === 'Salary') {
+      setCategory('Food & Dining');
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -83,26 +147,50 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
       return;
     }
 
-    await onAdd({
-      accountName,
-      amount: Math.round(parsedAmount * 100) / 100,
-      intent,
-      category: intent === 'edit_balance' ? 'Balance Adjustment' : category,
-      notes:
-        notes.trim().slice(0, 200) ||
-        (intent === 'income' && category === 'Salary'
-          ? `Salary deposited to ${accountName}`
-          : `${intent} on ${accountName}`),
-    });
+    setIsSubmitting(true);
+    try {
+      const cleanAmount = Math.round(parsedAmount * 100) / 100;
+      const cleanNotes = notes.trim().slice(0, 200);
 
-    setAmount('');
-    setNotes('');
-    onClose();
+      if (isFutureDeposit) {
+        await onScheduleFutureIncome({
+          name: cleanNotes || (category === 'Salary' ? 'Salary' : category),
+          amount: cleanAmount,
+          accountName,
+          category,
+          depositDate,
+          repeatMonthly,
+          recurrence: repeatMonthly ? 'monthly' : 'one_time',
+          notes: cleanNotes,
+        });
+      } else {
+        await onAdd({
+          accountName,
+          amount: cleanAmount,
+          intent,
+          category: intent === 'edit_balance' ? 'Balance Adjustment' : category,
+          notes:
+            cleanNotes ||
+            (intent === 'income' && category === 'Salary'
+              ? `Salary deposited to ${accountName}`
+              : `${intent} on ${accountName}`),
+          entryDate: intent !== 'edit_balance' && depositDate !== todayStr ? depositDate : undefined,
+        });
+      }
+
+      setAmount('');
+      setNotes('');
+      setDepositDate(todayStr);
+      setRepeatMonthly(false);
+      onClose();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 p-6 shadow-2xl relative">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/70 backdrop-blur-sm animate-in fade-in duration-200 overflow-y-auto">
+      <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 p-6 shadow-2xl relative my-auto max-h-[92vh] overflow-y-auto">
         <button
           type="button"
           onClick={onClose}
@@ -113,11 +201,13 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
 
         <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-1">
           {intent === 'income' && category === 'Salary'
-            ? 'Log Salary Income'
-            : 'Add Transaction'}
+            ? 'Log Salary'
+            : 'Add Entry'}
         </h2>
         <p className="text-xs text-slate-500 dark:text-slate-400 mb-5">
-          Record an expense, income deposit, or balance update
+          {intent === 'income'
+            ? 'Log salary now or schedule a future deposit date (e.g. 1 week ahead)'
+            : 'Record an expense, income, or balance update'}
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -144,7 +234,7 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
               }`}
             >
               <ArrowDownRight className="w-3.5 h-3.5" />
-              Income
+              Salary / Income
             </button>
             <button
               type="button"
@@ -160,6 +250,7 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
             </button>
           </div>
 
+          {/* Amount */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
               Amount (₱)
@@ -180,9 +271,10 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
             </div>
           </div>
 
+          {/* Account */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              {intent === 'income' ? 'Deposit Account' : 'Account Card'}
+              {intent === 'income' ? 'Deposit Into Account' : 'Account Card'}
             </label>
             <div className="flex items-center gap-2.5">
               <BankLogo
@@ -204,6 +296,77 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
             </div>
           </div>
 
+          {/* Deposit / Entry Date (with quick chips for Salary!) */}
+          {intent !== 'edit_balance' && (
+            <div className="space-y-2">
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <Calendar className="w-3.5 h-3.5 text-accent" />
+                <span>{intent === 'income' ? 'Deposit Date' : 'Date'}</span>
+              </label>
+              <input
+                type="date"
+                value={depositDate}
+                onChange={(e) => setDepositDate(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-accent"
+              />
+
+              {intent === 'income' && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { label: 'Today', value: todayStr },
+                    { label: 'In 7 Days', value: in7DaysStr },
+                    { label: 'Next 5th', value: getNextOccurrenceOfDay(5) },
+                    { label: 'Next 15th', value: getNextOccurrenceOfDay(15) },
+                    { label: 'Next 20th', value: getNextOccurrenceOfDay(20) },
+                    { label: 'Next 30th', value: getNextOccurrenceOfDay(30) },
+                  ].map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => setDepositDate(chip.value)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                        depositDate === chip.value
+                          ? 'bg-accent/15 border-accent text-accent'
+                          : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-accent/50'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Future Deposit Info Banner + Monthly Repeat Option */}
+              {isFutureDeposit && (
+                <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 space-y-2.5">
+                  <div className="flex items-start gap-2 text-xs text-emerald-800 dark:text-emerald-200">
+                    <Clock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <span>
+                      Scheduled for <strong>{formattedSelectedDate}</strong> (in {daysFromToday}{' '}
+                      {daysFromToday === 1 ? 'day' : 'days'}). Your{' '}
+                      <strong>{accountName}</strong> balance will stay unchanged until that date,
+                      when you&apos;ll be prompted to confirm the deposit.
+                    </span>
+                  </div>
+
+                  <label className="flex items-center gap-2 pt-2 border-t border-emerald-200/70 dark:border-emerald-500/20 text-xs text-emerald-900 dark:text-emerald-200 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={repeatMonthly}
+                      onChange={(e) => setRepeatMonthly(e.target.checked)}
+                      className="rounded border-emerald-400 text-emerald-600"
+                    />
+                    <Repeat className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>
+                      Repeat monthly on the {formatOrdinal(parsedDate.getDate())}
+                    </span>
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Category */}
           {intent !== 'edit_balance' && (
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -223,16 +386,17 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
             </div>
           )}
 
+          {/* Notes */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Notes
+              {intent === 'income' ? 'Label / Notes' : 'Notes'}
             </label>
             <input
               type="text"
               maxLength={200}
               placeholder={
                 intent === 'income'
-                  ? 'e.g. 15th Salary deposit'
+                  ? 'e.g. 15th Salary, Mid-month payroll'
                   : 'e.g. Lunch, groceries, bill payment'
               }
               value={notes}
@@ -244,12 +408,21 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
           <div className="pt-2">
             <button
               type="submit"
-              className="w-full py-3 rounded-xl font-bold text-sm bg-accent hover:bg-accent-hover text-accent-fg transition shadow-md active:scale-[0.99] cursor-pointer"
+              disabled={isSubmitting}
+              className={`w-full py-3 rounded-xl font-bold text-sm transition shadow-md active:scale-[0.99] cursor-pointer disabled:opacity-50 ${
+                intent === 'income'
+                  ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                  : 'bg-accent hover:bg-accent-hover text-accent-fg'
+              }`}
             >
-              {intent === 'edit_balance'
+              {isSubmitting
+                ? 'Saving...'
+                : isFutureDeposit
+                ? `Schedule Deposit for ${formattedSelectedDate}`
+                : intent === 'edit_balance'
                 ? 'Update Balance'
                 : intent === 'income'
-                ? 'Credit Income'
+                ? `Credit ${accountName} Now`
                 : 'Save Expense'}
             </button>
           </div>
