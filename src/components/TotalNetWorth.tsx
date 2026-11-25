@@ -1,7 +1,16 @@
 import React, { useState, useMemo, useRef } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
-import { Account, RecurringItem, Transaction } from '@/types';
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Edit3,
+  Layers,
+  Trash2,
+} from 'lucide-react';
+import { Account, RecurringItem, TOTAL_BALANCE_CARD_ID, Transaction } from '@/types';
 import { formatCurrency } from '@/lib/formatters';
+import { resolveBankOption } from '@/lib/phBanks';
 import {
   getCycleDisplayStatus,
   startOfLocalDay,
@@ -16,12 +25,21 @@ type SummaryPeriod = 'today' | 'week' | 'month' | 'last30' | 'year' | 'all' | 'c
 
 interface TotalNetWorthProps {
   totalBalance: number;
+  featuredAccount: Account | null;
+  featuredMonthlyExpense?: number;
+  featuredUpcomingBillsCount?: number;
   accounts: Account[];
   transactions: Transaction[];
   recurringItems: RecurringItem[];
   onOpenSalaryModal: () => void;
   onOpenSalaryCalculator: () => void;
   onOpenAddModal: () => void;
+  onOpenTransferModal: () => void;
+  onEditFeaturedAccount?: (account: Account) => void;
+  onSwapHeroWith: (targetCardId: string) => void;
+  isSwapMode?: boolean;
+  isHeroSelectedForSwap?: boolean;
+  onSelectHeroForSwap?: () => void;
   onCreditUpcomingSalary: (item: RecurringItem) => void;
   onDeleteUpcomingSalary: (item: RecurringItem) => void;
 }
@@ -38,12 +56,21 @@ const PERIOD_OPTIONS: { id: SummaryPeriod; label: string }[] = [
 
 export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
   totalBalance,
+  featuredAccount,
+  featuredMonthlyExpense = 0,
+  featuredUpcomingBillsCount = 0,
   accounts,
   transactions,
   recurringItems,
   onOpenSalaryModal,
   onOpenSalaryCalculator,
   onOpenAddModal,
+  onOpenTransferModal,
+  onEditFeaturedAccount,
+  onSwapHeroWith,
+  isSwapMode = false,
+  isHeroSelectedForSwap = false,
+  onSelectHeroForSwap,
   onCreditUpcomingSalary,
   onDeleteUpcomingSalary,
 }) => {
@@ -51,10 +78,12 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
   const todayStr = toCycleKey(today);
   const firstOfMonthStr = toCycleKey(new Date(today.getFullYear(), today.getMonth(), 1));
 
-  // Slide 0 = Total Balance, Slide 1 = Cash Flow Summary
+  // Slide 0 = Featured Card / Balance, Slide 1 = Cash Flow Summary
   const [activeSlide, setActiveSlide] = useState<0 | 1>(0);
   const [dragOffsetPx, setDragOffsetPx] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [isSwapPickerOpen, setIsSwapPickerOpen] = useState(false);
+  const [isDragOverHero, setIsDragOverHero] = useState(false);
 
   const [period, setPeriod] = useState<SummaryPeriod>('month');
   const [customStart, setCustomStart] = useState<string>(firstOfMonthStr);
@@ -64,6 +93,11 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
   const touchStartRef = useRef<{ x: number; y: number; locked: 'x' | 'y' | null } | null>(
     null
   );
+
+  const heroCardId = featuredAccount ? featuredAccount.id : TOTAL_BALANCE_CARD_ID;
+  const featuredBank = featuredAccount
+    ? resolveBankOption(featuredAccount.bankId, featuredAccount.name)
+    : null;
 
   const { periodTransactions, periodLabel, periodDays } = useMemo(() => {
     const now = startOfLocalDay();
@@ -196,7 +230,6 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
     }
 
     if (touchStartRef.current.locked === 'x') {
-      // Soft resistance at outer edges
       const atLeftEdge = activeSlide === 0 && dx > 0;
       const atRightEdge = activeSlide === 1 && dx < 0;
       const damped = atLeftEdge || atRightEdge ? dx * 0.22 : dx;
@@ -217,34 +250,86 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
     setDragOffsetPx(0);
   };
 
+  const heroTabLabel = featuredAccount ? featuredAccount.name : 'Balance';
+  const displayedBalance = featuredAccount ? featuredAccount.balance : totalBalance;
+
   return (
     <section className="space-y-3">
-      {/* Integrated Swipeable Hero Card (Slide 0: Total Balance, Slide 1: Cash Flow Summary) */}
+      {/* Integrated Swipeable Hero Card (Slide 0: Featured Card / Cash / Total Balance, Slide 1: Summary) */}
       <div
+        draggable={!isSwapMode && activeSlide === 0}
+        onDragStart={(e) => {
+          const target = e.target as HTMLElement;
+          if (target.closest('button, input, select')) {
+            e.preventDefault();
+            return;
+          }
+          e.dataTransfer.setData('text/plain', heroCardId);
+          e.dataTransfer.effectAllowed = 'move';
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDragOverHero(true);
+        }}
+        onDragLeave={() => setIsDragOverHero(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDragOverHero(false);
+          const draggedId = e.dataTransfer.getData('text/plain');
+          if (draggedId && draggedId !== heroCardId) {
+            onSwapHeroWith(draggedId);
+          }
+        }}
+        onClick={() => {
+          if (isSwapMode) {
+            onSelectHeroForSwap?.();
+          }
+        }}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className="rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-gradient-to-br dark:from-slate-900 dark:via-slate-900/95 dark:to-slate-950 shadow-sm dark:shadow-2xl relative overflow-hidden"
+        className={`rounded-3xl border bg-white dark:bg-gradient-to-br dark:from-slate-900 dark:via-slate-900/95 dark:to-slate-950 shadow-sm dark:shadow-2xl relative overflow-hidden transition ${
+          isSwapMode ? 'cursor-pointer' : ''
+        } ${
+          isHeroSelectedForSwap
+            ? 'border-accent ring-2 ring-accent ring-offset-2 ring-offset-slate-50 dark:ring-offset-slate-950'
+            : isDragOverHero
+            ? 'border-accent ring-2 ring-accent/70'
+            : isSwapMode
+            ? 'border-accent/50 ring-1 ring-accent/35'
+            : 'border-slate-200/90 dark:border-white/10'
+        }`}
       >
-        <div className="absolute top-0 right-1/4 w-72 sm:w-96 h-72 sm:h-96 bg-accent/10 rounded-full blur-3xl pointer-events-none" />
+        <div
+          className="absolute top-0 right-1/4 w-72 sm:w-96 h-72 sm:h-96 rounded-full blur-3xl pointer-events-none opacity-15 dark:opacity-20"
+          style={{
+            backgroundColor: featuredBank ? featuredBank.color : 'rgb(var(--accent-rgb))',
+          }}
+        />
 
         {/* Clean Top Slide Header */}
         <div className="relative px-4 pt-4 sm:px-6 sm:pt-5 flex items-center justify-between gap-2">
           <div className="inline-flex items-center p-0.5 rounded-full bg-slate-100 dark:bg-slate-950/80 border border-slate-200/80 dark:border-white/10">
             <button
               type="button"
-              onClick={() => setActiveSlide(0)}
-              className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveSlide(0);
+              }}
+              className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer max-w-[120px] truncate ${
                 activeSlide === 0
                   ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
-              Balance
+              {heroTabLabel}
             </button>
             <button
               type="button"
-              onClick={() => setActiveSlide(1)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveSlide(1);
+              }}
               className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
                 activeSlide === 1
                   ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
@@ -255,24 +340,125 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setActiveSlide(activeSlide === 0 ? 1 : 0)}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-accent transition cursor-pointer"
-          >
-            {activeSlide === 0 ? (
-              <>
-                <span>{periodLabel}</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </>
+          <div className="flex items-center gap-2">
+            {isSwapMode ? (
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                  isHeroSelectedForSwap
+                    ? 'bg-accent text-accent-fg'
+                    : 'bg-accent/15 text-accent border border-accent/30'
+                }`}
+              >
+                {isHeroSelectedForSwap ? 'Selected — tap card below' : 'Tap to swap top'}
+              </span>
             ) : (
-              <>
-                <ChevronLeft className="w-3.5 h-3.5" />
-                <span>Balance</span>
-              </>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveSlide(0);
+                  setIsSwapPickerOpen((prev) => !prev);
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                  isSwapPickerOpen
+                    ? 'bg-accent text-accent-fg border-accent'
+                    : 'bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-white/10 hover:border-accent hover:text-accent'
+                }`}
+              >
+                <ArrowLeftRight className="w-3 h-3" />
+                <span>Swap</span>
+              </button>
             )}
-          </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveSlide(activeSlide === 0 ? 1 : 0);
+              }}
+              className="hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-accent transition cursor-pointer"
+            >
+              {activeSlide === 0 ? (
+                <>
+                  <span>{periodLabel}</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </>
+              ) : (
+                <>
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>{heroTabLabel}</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
+
+        {/* Inline Expandable Swap Strip (zero clipping on mobile or desktop) */}
+        {isSwapPickerOpen && !isSwapMode && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative mx-4 sm:mx-6 mt-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/75 border border-slate-200/80 dark:border-white/10 space-y-2 animate-in fade-in duration-150"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Swap top position with
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsSwapPickerOpen(false)}
+                className="text-[11px] font-semibold text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onSwapHeroWith(TOTAL_BALANCE_CARD_ID);
+                  setIsSwapPickerOpen(false);
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  heroCardId === TOTAL_BALANCE_CARD_ID
+                    ? 'bg-accent/15 border-accent text-accent'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-200 hover:border-accent'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5 text-indigo-500" />
+                <span>Total Balance</span>
+                <span className="font-mono text-[11px] opacity-75">
+                  {formatCurrency(totalBalance)}
+                </span>
+              </button>
+
+              {accounts.map((acc) => {
+                const isCurrent = heroCardId === acc.id;
+                return (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    onClick={() => {
+                      onSwapHeroWith(acc.id);
+                      setIsSwapPickerOpen(false);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      isCurrent
+                        ? 'bg-accent/15 border-accent text-accent'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-200 hover:border-accent'
+                    }`}
+                  >
+                    <BankLogo bankIdOrName={acc.bankId} accountName={acc.name} size="xs" />
+                    <span>{acc.name}</span>
+                    <span className="font-mono text-[11px] opacity-75">
+                      {formatCurrency(acc.balance)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Horizontal Slide Track */}
         <div className="relative overflow-hidden">
@@ -285,36 +471,119 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
                 : 'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
             }}
           >
-            {/* SLIDE 0: Total Balance + Theme-Adaptive Action Buttons */}
+            {/* SLIDE 0: Featured Balance (Cash / Any Account / Total Balance) + Large Mobile-Friendly Action Bar */}
             <div className="w-full shrink-0 px-4 pt-4 pb-3 sm:px-6 sm:pt-5 sm:pb-4">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-5">
-                <div className="min-w-0 space-y-1">
-                  <div className="text-[11px] uppercase tracking-wider font-bold text-slate-500 dark:text-slate-400">
-                    Total Balance · {accounts.length}{' '}
-                    {accounts.length === 1 ? 'Account' : 'Accounts'}
-                  </div>
-                  <div className="text-3xl sm:text-5xl font-black text-slate-900 dark:text-white font-mono tracking-tight">
-                    <RollingBalance value={totalBalance} />
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {accountSummary}
-                  </p>
+                <div className="min-w-0 space-y-1.5">
+                  {featuredAccount ? (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <BankLogo
+                          bankIdOrName={featuredAccount.bankId}
+                          accountName={featuredAccount.name}
+                          size="sm"
+                        />
+                        <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
+                          {featuredAccount.name}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-white/10">
+                          <span
+                            className="w-1.5 h-1.5 rounded-full"
+                            style={{
+                              backgroundColor:
+                                featuredBank?.id !== 'custom'
+                                  ? featuredBank?.color
+                                  : featuredAccount.color,
+                            }}
+                          />
+                          {featuredAccount.accountType || featuredBank?.category}
+                          {featuredAccount.last4 ? ` • •••• ${featuredAccount.last4}` : ''}
+                        </span>
+                        {onEditFeaturedAccount && !isSwapMode && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEditFeaturedAccount(featuredAccount);
+                            }}
+                            title={`Adjust ${featuredAccount.name} balance`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold text-slate-500 dark:text-slate-400 hover:text-accent hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Adjust</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="text-3xl sm:text-5xl font-black text-slate-900 dark:text-white font-mono tracking-tight">
+                        <RollingBalance value={displayedBalance} />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                        <span>
+                          {featuredMonthlyExpense > 0
+                            ? `Spent: -${formatCurrency(featuredMonthlyExpense)}`
+                            : 'No expenses logged yet'}
+                        </span>
+                        <span className="opacity-50">·</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSwapHeroWith(TOTAL_BALANCE_CARD_ID);
+                          }}
+                          className="hover:text-accent transition cursor-pointer"
+                        >
+                          Total Balance:{' '}
+                          <span className="font-mono font-bold text-slate-700 dark:text-slate-200">
+                            {formatCurrency(totalBalance)}
+                          </span>
+                        </button>
+                        {featuredUpcomingBillsCount > 0 && (
+                          <span className="inline-flex items-center px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/30">
+                            {featuredUpcomingBillsCount} recurring{' '}
+                            {featuredUpcomingBillsCount === 1 ? 'bill' : 'bills'}
+                          </span>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-[11px] uppercase tracking-wider font-bold text-slate-500 dark:text-slate-400">
+                        Total Balance · {accounts.length}{' '}
+                        {accounts.length === 1 ? 'Account' : 'Accounts'}
+                      </div>
+                      <div className="text-3xl sm:text-5xl font-black text-slate-900 dark:text-white font-mono tracking-tight">
+                        <RollingBalance value={totalBalance} />
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {accountSummary}
+                      </p>
+                    </>
+                  )}
                 </div>
 
-                {/* Responsive Action Bar: 3 equal columns on mobile, crisp row on desktop */}
-                <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5 shrink-0">
+                {/* Responsive Action Bar: Comfortable 2×2 grid on mobile, crisp row on desktop */}
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5 shrink-0"
+                >
                   <ActionButton
                     icon="add"
                     label="Add Entry"
-                    mobileLabel="Add"
                     onClick={onOpenAddModal}
                     className="w-full sm:w-auto"
                   />
                   <ActionButton
                     icon="salary"
                     label="Log Salary"
-                    mobileLabel="Salary"
                     onClick={onOpenSalaryModal}
+                    className="w-full sm:w-auto"
+                  />
+                  <ActionButton
+                    icon="transfer"
+                    label="Transfer"
+                    onClick={onOpenTransferModal}
                     className="w-full sm:w-auto"
                   />
                   <ActionButton
@@ -355,7 +624,10 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setPeriod(opt.id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPeriod(opt.id);
+                      }}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
                         period === opt.id
                           ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
@@ -466,8 +738,11 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
         <div className="relative pb-3.5 flex items-center justify-center gap-1.5">
           <button
             type="button"
-            aria-label="Show total balance"
-            onClick={() => setActiveSlide(0)}
+            aria-label="Show featured balance"
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveSlide(0);
+            }}
             className={`h-1.5 rounded-full transition-all cursor-pointer ${
               activeSlide === 0
                 ? 'w-5 bg-accent'
@@ -477,7 +752,10 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
           <button
             type="button"
             aria-label="Show period summary"
-            onClick={() => setActiveSlide(1)}
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveSlide(1);
+            }}
             className={`h-1.5 rounded-full transition-all cursor-pointer ${
               activeSlide === 1
                 ? 'w-5 bg-accent'

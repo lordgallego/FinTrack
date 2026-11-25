@@ -2,9 +2,11 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Navbar } from './components/Navbar';
 import { TotalNetWorth } from './components/TotalNetWorth';
 import { AccountCard } from './components/AccountCard';
+import { TotalBalanceCard } from './components/TotalBalanceCard';
 import { AnalyticsSection } from './components/AnalyticsSection';
 import { TransactionList } from './components/TransactionList';
 import { AddTransactionModal, ScheduledIncomeInput } from './components/AddTransactionModal';
+import { TransferModal, TransferPayload } from './components/TransferModal';
 import { EditBalanceModal } from './components/EditBalanceModal';
 import { TelegramConnectModal } from './components/TelegramConnectModal';
 import { AddAccountModal } from './components/AddAccountModal';
@@ -29,6 +31,7 @@ import {
   UserProfile,
   AccountName,
   TransactionIntent,
+  TOTAL_BALANCE_CARD_ID,
   RecurringItem,
   RecurringKind,
   PendingOccurrence,
@@ -36,6 +39,11 @@ import {
 import { supabase, isSupabaseConfigured, signOut, signInWithGoogle } from './lib/supabase';
 import { resolveBankOption, DEFAULT_BANK_IDS, PH_BANKS } from './lib/phBanks';
 import { formatCurrency } from './lib/formatters';
+import {
+  formatTransferNotes,
+  parseTransferInfo,
+  resolveTransactionIntent,
+} from './lib/transfers';
 import {
   ThemeMode,
   ThemePalette,
@@ -57,7 +65,77 @@ import {
   ChevronDown,
   Edit3,
   Trash2,
+  ArrowLeftRight,
+  ArrowUpDown,
+  Layers,
 } from 'lucide-react';
+
+interface CardLayoutState {
+  heroId: string;
+  order: string[];
+}
+
+function isCashAccount(a: Account): boolean {
+  return a.bankId === 'cash' || a.name.trim().toLowerCase() === 'cash';
+}
+
+function buildDefaultCardLayout(accs: Account[]): CardLayoutState {
+  const cashAcc = accs.find(isCashAccount);
+  const others = accs
+    .filter((a) => !cashAcc || a.id !== cashAcc.id)
+    .sort((a, b) => {
+      if (b.balance !== a.balance) return b.balance - a.balance;
+      return a.name.localeCompare(b.name);
+    });
+
+  if (cashAcc) {
+    return {
+      heroId: cashAcc.id,
+      order: [TOTAL_BALANCE_CARD_ID, ...others.map((a) => a.id)],
+    };
+  }
+
+  return {
+    heroId: TOTAL_BALANCE_CARD_ID,
+    order: others.map((a) => a.id),
+  };
+}
+
+function reconcileCardLayout(
+  saved: CardLayoutState | null,
+  accs: Account[]
+): CardLayoutState {
+  const defaultLayout = buildDefaultCardLayout(accs);
+  if (!saved) return defaultLayout;
+
+  const validIds = new Set<string>([TOTAL_BALANCE_CARD_ID, ...accs.map((a) => a.id)]);
+  const heroId = validIds.has(saved.heroId) ? saved.heroId : defaultLayout.heroId;
+
+  const seen = new Set<string>([heroId]);
+  const order: string[] = [];
+
+  for (const id of saved.order) {
+    if (validIds.has(id) && !seen.has(id)) {
+      seen.add(id);
+      order.push(id);
+    }
+  }
+
+  // Ensure Total Balance and all newly added accounts are always represented
+  const allDefaultOrder = [defaultLayout.heroId, ...defaultLayout.order];
+  for (const id of allDefaultOrder) {
+    if (validIds.has(id) && !seen.has(id)) {
+      seen.add(id);
+      if (id === TOTAL_BALANCE_CARD_ID) {
+        order.unshift(id);
+      } else {
+        order.push(id);
+      }
+    }
+  }
+
+  return { heroId, order };
+}
 
 function isMissingSchemaError(err: any): boolean {
   if (!err) return false;
@@ -147,6 +225,7 @@ export function App() {
   // Modal states
   const [isSalaryCalcOpen, setIsSalaryCalcOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
   const [addModalPreset, setAddModalPreset] = useState<{
     intent: TransactionIntent;
     category?: string;
@@ -154,6 +233,11 @@ export function App() {
   const [isAddAccountOpen, setIsAddAccountOpen] = useState(false);
   const [isTelegramModalOpen, setIsTelegramModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
+
+  // Interchangeable card layout state (Hero slot + ordered grid cards)
+  const [cardLayout, setCardLayout] = useState<CardLayoutState | null>(null);
+  const [isSwapMode, setIsSwapMode] = useState(false);
+  const [selectedSwapId, setSelectedSwapId] = useState<string | null>(null);
 
   // Recurring modal & due confirmation popup states
   const [isRecurringModalOpen, setIsRecurringModalOpen] = useState(false);
@@ -364,7 +448,7 @@ export function App() {
             userId: t.user_id,
             accountName: t.account_name,
             amount: parseFloat(t.amount) || 0,
-            intent: t.intent as TransactionIntent,
+            intent: resolveTransactionIntent(t.intent, t.category),
             category: t.category || 'General',
             notes: t.notes || '',
             rawMessage: t.raw_message || undefined,
@@ -474,7 +558,7 @@ export function App() {
                 userId: newRow.user_id,
                 accountName: newRow.account_name,
                 amount: parseFloat(newRow.amount) || 0,
-                intent: newRow.intent,
+                intent: resolveTransactionIntent(newRow.intent, newRow.category),
                 category: newRow.category || 'General',
                 notes: newRow.notes || '',
                 rawMessage: newRow.raw_message,
@@ -515,14 +599,11 @@ export function App() {
     };
   }, [user?.id]);
 
-  // Card ordering logic:
-  // 1. Cash is ALWAYS first.
-  // 2. Remaining accounts sorted by largest balance descending.
-  // 3. Max 4 cards displayed directly; additional cards accessible in Overflow dropdown.
+  // Account ordering for selectors/analytics (Cash first, then largest balance)
   const sortedAccounts = useMemo(() => {
     return [...accounts].sort((a, b) => {
-      const aIsCash = a.bankId === 'cash' || a.name.trim().toLowerCase() === 'cash';
-      const bIsCash = b.bankId === 'cash' || b.name.trim().toLowerCase() === 'cash';
+      const aIsCash = isCashAccount(a);
+      const bIsCash = isCashAccount(b);
       if (aIsCash && !bIsCash) return -1;
       if (!aIsCash && bIsCash) return 1;
       if (b.balance !== a.balance) return b.balance - a.balance;
@@ -530,11 +611,137 @@ export function App() {
     });
   }, [accounts]);
 
-  const visibleAccounts = useMemo(() => sortedAccounts.slice(0, 4), [sortedAccounts]);
-  const overflowAccounts = useMemo(() => sortedAccounts.slice(4), [sortedAccounts]);
+  // Load persisted interchangeable card layout per user (defaults to Cash in Hero position)
+  useEffect(() => {
+    if (!user?.id) {
+      setCardLayout(null);
+      setIsSwapMode(false);
+      setSelectedSwapId(null);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`fintrack_card_layout_v1_${user.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as CardLayoutState;
+        if (parsed && typeof parsed.heroId === 'string' && Array.isArray(parsed.order)) {
+          setCardLayout(parsed);
+          return;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    setCardLayout(null);
+  }, [user?.id]);
+
+  const effectiveCardLayout = useMemo(
+    () => reconcileCardLayout(cardLayout, accounts),
+    [cardLayout, accounts]
+  );
+
+  const featuredAccount = useMemo(
+    () =>
+      effectiveCardLayout.heroId === TOTAL_BALANCE_CARD_ID
+        ? null
+        : accounts.find((a) => a.id === effectiveCardLayout.heroId) || null,
+    [effectiveCardLayout.heroId, accounts]
+  );
+
+  const visibleGridCardIds = useMemo(
+    () => effectiveCardLayout.order.slice(0, 4),
+    [effectiveCardLayout.order]
+  );
+  const overflowGridCardIds = useMemo(
+    () => effectiveCardLayout.order.slice(4),
+    [effectiveCardLayout.order]
+  );
   const overflowTotalBalance = useMemo(
-    () => overflowAccounts.reduce((sum, acc) => sum + acc.balance, 0),
-    [overflowAccounts]
+    () =>
+      overflowGridCardIds.reduce((sum, id) => {
+        if (id === TOTAL_BALANCE_CARD_ID) return sum;
+        const acc = accounts.find((a) => a.id === id);
+        return sum + (acc ? acc.balance : 0);
+      }, 0),
+    [overflowGridCardIds, accounts]
+  );
+
+  const getCardLabel = useCallback(
+    (cardId: string) => {
+      if (cardId === TOTAL_BALANCE_CARD_ID) return 'Total Balance';
+      return accounts.find((a) => a.id === cardId)?.name || 'Card';
+    },
+    [accounts]
+  );
+
+  const persistCardLayout = useCallback(
+    (next: CardLayoutState) => {
+      setCardLayout(next);
+      if (user?.id) {
+        try {
+          localStorage.setItem(`fintrack_card_layout_v1_${user.id}`, JSON.stringify(next));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+    },
+    [user?.id]
+  );
+
+  const handleSwapCards = useCallback(
+    (idA: string, idB: string) => {
+      if (!idA || !idB || idA === idB) return;
+      const current = reconcileCardLayout(cardLayout, accounts);
+      let nextHeroId = current.heroId;
+      const nextOrder = [...current.order];
+
+      if (idA === current.heroId) {
+        const idxB = nextOrder.indexOf(idB);
+        if (idxB === -1) return;
+        nextHeroId = idB;
+        nextOrder[idxB] = idA;
+      } else if (idB === current.heroId) {
+        const idxA = nextOrder.indexOf(idA);
+        if (idxA === -1) return;
+        nextHeroId = idA;
+        nextOrder[idxA] = idB;
+      } else {
+        const idxA = nextOrder.indexOf(idA);
+        const idxB = nextOrder.indexOf(idB);
+        if (idxA === -1 || idxB === -1) return;
+        [nextOrder[idxA], nextOrder[idxB]] = [nextOrder[idxB], nextOrder[idxA]];
+      }
+
+      persistCardLayout({ heroId: nextHeroId, order: nextOrder });
+      showToast(`Swapped ${getCardLabel(idA)} with ${getCardLabel(idB)}.`);
+    },
+    [cardLayout, accounts, persistCardLayout, getCardLabel]
+  );
+
+  const handleSwapHeroWith = useCallback(
+    (targetCardId: string) => {
+      if (targetCardId === effectiveCardLayout.heroId) return;
+      handleSwapCards(effectiveCardLayout.heroId, targetCardId);
+      setSelectedSwapId(null);
+      setIsSwapMode(false);
+    },
+    [effectiveCardLayout.heroId, handleSwapCards]
+  );
+
+  const handleSelectCardInSwapMode = useCallback(
+    (cardId: string) => {
+      if (!isSwapMode) return;
+      if (!selectedSwapId) {
+        setSelectedSwapId(cardId);
+        return;
+      }
+      if (selectedSwapId === cardId) {
+        setSelectedSwapId(null);
+        return;
+      }
+      handleSwapCards(selectedSwapId, cardId);
+      setSelectedSwapId(null);
+    },
+    [isSwapMode, selectedSwapId, handleSwapCards]
   );
 
   // Due-today or overdue unconfirmed occurrences
@@ -802,7 +1009,15 @@ export function App() {
       } else {
         // Legacy adjustment without recorded previous balance: replay remaining account history
         const remaining = allTransactions
-          .filter((t) => t.id !== target.id && t.accountName === target.accountName)
+          .filter((t) => {
+            if (t.id === target.id) return false;
+            if (t.accountName === target.accountName) return true;
+            if (t.intent === 'transfer') {
+              const info = parseTransferInfo(t);
+              return info.toAccount === target.accountName;
+            }
+            return false;
+          })
           .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
         let reconstructed = 0;
@@ -810,6 +1025,11 @@ export function App() {
           if (tx.intent === 'edit_balance') reconstructed = tx.amount;
           else if (tx.intent === 'income') reconstructed += tx.amount;
           else if (tx.intent === 'expense') reconstructed -= tx.amount;
+          else if (tx.intent === 'transfer') {
+            const info = parseTransferInfo(tx);
+            if (info.fromAccount === target.accountName) reconstructed -= tx.amount;
+            if (info.toAccount === target.accountName) reconstructed += tx.amount;
+          }
         }
         reverted = reconstructed;
       }
@@ -919,6 +1139,181 @@ export function App() {
         ? 'Updated'
         : 'Logged';
     showToast(`${actionWord} ₱${data.amount.toLocaleString()} on ${data.accountName}.`);
+  };
+
+  // Handler: Transfer Funds Between Two Accounts
+  const handleTransferFunds = async (payload: TransferPayload) => {
+    const fromAcc = accounts.find((a) => a.name === payload.fromAccountName);
+    const toAcc = accounts.find((a) => a.name === payload.toAccountName);
+    if (!fromAcc || !toAcc || fromAcc.id === toAcc.id) {
+      throw new Error('Select two different accounts to transfer funds.');
+    }
+
+    const cleanAmount = Math.round(payload.amount * 100) / 100;
+    const cleanFee = Math.round(Math.max(0, payload.fee) * 100) / 100;
+    const nextFromBalance = Math.round((fromAcc.balance - cleanAmount - cleanFee) * 100) / 100;
+    const nextToBalance = Math.round((toAcc.balance + cleanAmount) * 100) / 100;
+
+    let createdAt = new Date().toISOString();
+    if (payload.entryDate) {
+      const [y, m, d] = payload.entryDate.split('-').map(Number);
+      if (y && m && d) {
+        createdAt = new Date(y, m - 1, d, 12, 0, 0).toISOString();
+      }
+    }
+
+    const transferNotes = formatTransferNotes(fromAcc.name, toAcc.name, payload.notes);
+    let transferTxId = `tx-trf-${Date.now()}`;
+    let transferCreatedAt = createdAt;
+    let feeTx: Transaction | null = null;
+
+    if (isSupabaseConfigured && supabase && user) {
+      // Try native intent='transfer' first; gracefully fall back to edit_balance + category='Transfer'
+      // if the live DB check constraint hasn't been migrated yet (hydrates back as 'transfer' seamlessly!)
+      let insertedRow: any = null;
+      const primaryInsert = await supabase
+        .from('transactions')
+        .insert({
+          user_id: user.id,
+          account_name: fromAcc.name,
+          amount: cleanAmount,
+          intent: 'transfer',
+          category: 'Transfer',
+          notes: transferNotes,
+          created_at: createdAt,
+        })
+        .select('*')
+        .single();
+
+      if (!primaryInsert.error && primaryInsert.data) {
+        insertedRow = primaryInsert.data;
+      } else {
+        const fallbackInsert = await supabase
+          .from('transactions')
+          .insert({
+            user_id: user.id,
+            account_name: fromAcc.name,
+            amount: cleanAmount,
+            intent: 'edit_balance',
+            category: 'Transfer',
+            notes: transferNotes,
+            created_at: createdAt,
+          })
+          .select('*')
+          .single();
+
+        if (!fallbackInsert.error && fallbackInsert.data) {
+          insertedRow = fallbackInsert.data;
+        }
+      }
+
+      if (insertedRow) {
+        transferTxId = insertedRow.id;
+        transferCreatedAt = insertedRow.created_at;
+      }
+
+      // Optional transfer fee logged as a real expense on the source account
+      if (cleanFee > 0) {
+        const feeNotes = `Transfer fee: ${fromAcc.name} → ${toAcc.name}`;
+        let feeId = `tx-fee-${Date.now() + 1}`;
+        let feeCreatedAt = createdAt;
+
+        const { data: insertedFee } = await supabase
+          .from('transactions')
+          .insert({
+            user_id: user.id,
+            account_name: fromAcc.name,
+            amount: cleanFee,
+            intent: 'expense',
+            category: 'Bank & Transfer Fees',
+            notes: feeNotes,
+            created_at: createdAt,
+          })
+          .select('*')
+          .single();
+
+        if (insertedFee) {
+          feeId = insertedFee.id;
+          feeCreatedAt = insertedFee.created_at;
+        }
+
+        feeTx = {
+          id: feeId,
+          userId: user.id,
+          accountName: fromAcc.name,
+          amount: cleanFee,
+          intent: 'expense',
+          category: 'Bank & Transfer Fees',
+          notes: feeNotes,
+          createdAt: feeCreatedAt,
+        };
+      }
+
+      if (!fromAcc.id.startsWith('local-')) {
+        await supabase
+          .from('accounts')
+          .update({ balance: nextFromBalance })
+          .eq('id', fromAcc.id)
+          .eq('user_id', user.id);
+      }
+      if (!toAcc.id.startsWith('local-')) {
+        await supabase
+          .from('accounts')
+          .update({ balance: nextToBalance })
+          .eq('id', toAcc.id)
+          .eq('user_id', user.id);
+      }
+    } else if (cleanFee > 0) {
+      feeTx = {
+        id: `tx-fee-${Date.now() + 1}`,
+        userId: user?.id,
+        accountName: fromAcc.name,
+        amount: cleanFee,
+        intent: 'expense',
+        category: 'Bank & Transfer Fees',
+        notes: `Transfer fee: ${fromAcc.name} → ${toAcc.name}`,
+        createdAt,
+      };
+    }
+
+    const transferTx: Transaction = {
+      id: transferTxId,
+      userId: user?.id,
+      accountName: fromAcc.name,
+      amount: cleanAmount,
+      intent: 'transfer',
+      category: 'Transfer',
+      notes: transferNotes,
+      createdAt: transferCreatedAt,
+    };
+
+    const addedEntries = feeTx ? [transferTx, feeTx] : [transferTx];
+    const addedIds = new Set(addedEntries.map((e) => e.id));
+
+    setTransactions((prev) =>
+      [...addedEntries, ...prev.filter((t) => !addedIds.has(t.id))].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+    );
+
+    const nowIso = new Date().toISOString();
+    setAccounts((prev) =>
+      prev.map((acc) => {
+        if (acc.id === fromAcc.id) {
+          return { ...acc, balance: nextFromBalance, updatedAt: nowIso };
+        }
+        if (acc.id === toAcc.id) {
+          return { ...acc, balance: nextToBalance, updatedAt: nowIso };
+        }
+        return acc;
+      })
+    );
+
+    showToast(
+      cleanFee > 0
+        ? `Transferred ${formatCurrency(cleanAmount)} from ${fromAcc.name} → ${toAcc.name} (+${formatCurrency(cleanFee)} fee).`
+        : `Transferred ${formatCurrency(cleanAmount)} from ${fromAcc.name} → ${toAcc.name}.`
+    );
   };
 
   // Handler: Schedule a future salary deposit (e.g. logged 1 week before payday)
@@ -1085,10 +1480,78 @@ export function App() {
     });
   };
 
-  // Handler: Delete Transaction & Revert Balance (handles expense, income, AND edit_balance!)
+  // Handler: Delete Transaction & Revert Balance (handles expense, income, transfer, AND edit_balance!)
   const handleDeleteTransaction = (id: string) => {
     const target = transactions.find((t) => t.id === id);
     if (!target) return;
+
+    if (target.intent === 'transfer') {
+      const info = parseTransferInfo(target);
+      const fromAcc = accounts.find((a) => a.name === info.fromAccount);
+      const toAcc = info.toAccount ? accounts.find((a) => a.name === info.toAccount) : undefined;
+      const revertedFrom = fromAcc ? Math.round((fromAcc.balance + target.amount) * 100) / 100 : null;
+      const revertedTo = toAcc ? Math.round((toAcc.balance - target.amount) * 100) / 100 : null;
+
+      const revertSummaryParts: string[] = [];
+      if (fromAcc && revertedFrom !== null) {
+        revertSummaryParts.push(
+          `${fromAcc.name}: ${formatCurrency(fromAcc.balance)} → ${formatCurrency(revertedFrom)}`
+        );
+      }
+      if (toAcc && revertedTo !== null) {
+        revertSummaryParts.push(
+          `${toAcc.name}: ${formatCurrency(toAcc.balance)} → ${formatCurrency(revertedTo)}`
+        );
+      }
+
+      setConfirmDialog({
+        title: 'Reverse Transfer?',
+        message: `Delete transfer of ${formatCurrency(target.amount)} (${
+          info.fromAccount
+        }${info.toAccount ? ` → ${info.toAccount}` : ''})?${
+          revertSummaryParts.length > 0 ? ` ${revertSummaryParts.join(' · ')}.` : ''
+        }`,
+        confirmLabel: 'Delete & Reverse',
+        variant: 'danger',
+        onConfirm: async () => {
+          setTransactions((prev) => prev.filter((t) => t.id !== id));
+
+          const nowIso = new Date().toISOString();
+          setAccounts((prev) =>
+            prev.map((acc) => {
+              if (fromAcc && acc.id === fromAcc.id && revertedFrom !== null) {
+                return { ...acc, balance: revertedFrom, updatedAt: nowIso };
+              }
+              if (toAcc && acc.id === toAcc.id && revertedTo !== null) {
+                return { ...acc, balance: revertedTo, updatedAt: nowIso };
+              }
+              return acc;
+            })
+          );
+
+          if (isSupabaseConfigured && supabase && user) {
+            await supabase.from('transactions').delete().eq('id', id).eq('user_id', user.id);
+            if (fromAcc && revertedFrom !== null && !fromAcc.id.startsWith('local-')) {
+              await supabase
+                .from('accounts')
+                .update({ balance: revertedFrom })
+                .eq('id', fromAcc.id)
+                .eq('user_id', user.id);
+            }
+            if (toAcc && revertedTo !== null && !toAcc.id.startsWith('local-')) {
+              await supabase
+                .from('accounts')
+                .update({ balance: revertedTo })
+                .eq('id', toAcc.id)
+                .eq('user_id', user.id);
+            }
+          }
+
+          showToast('Transfer reversed and balances updated.');
+        },
+      });
+      return;
+    }
 
     const matchingAcc = accounts.find((a) => a.name === target.accountName);
     const previewReverted = matchingAcc
@@ -1572,39 +2035,72 @@ export function App() {
           </div>
         )}
 
-        {/* TAB 1: Overview (Total Balance, Accounts, Spending by Category, Outflow per Account) */}
+        {/* TAB 1: Overview (Featured Card / Cash / Total Balance, Interchangeable Cards, Analytics) */}
         {activeTab === 'overview' && (
           <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-200">
             <TotalNetWorth
               totalBalance={totalBalance}
+              featuredAccount={featuredAccount}
+              featuredMonthlyExpense={
+                featuredAccount ? accountExpenses[featuredAccount.name] || 0 : 0
+              }
+              featuredUpcomingBillsCount={
+                featuredAccount ? accountBillsCount[featuredAccount.name] || 0 : 0
+              }
               accounts={sortedAccounts}
               transactions={transactions}
               recurringItems={recurringItems}
               onOpenSalaryModal={() => openAddEntryModal('income', 'Salary')}
               onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
               onOpenAddModal={() => openAddEntryModal('expense')}
+              onOpenTransferModal={() => setIsTransferModalOpen(true)}
+              onEditFeaturedAccount={(acc) => setEditingAccount(acc)}
+              onSwapHeroWith={handleSwapHeroWith}
+              isSwapMode={isSwapMode}
+              isHeroSelectedForSwap={
+                isSwapMode && selectedSwapId === effectiveCardLayout.heroId
+              }
+              onSelectHeroForSwap={() =>
+                handleSelectCardInSwapMode(effectiveCardLayout.heroId)
+              }
               onCreditUpcomingSalary={handleQuickConfirmItem}
               onDeleteUpcomingSalary={handleDeleteRecurring}
             />
 
-            {/* Account Cards: Horizontal swipe carousel on mobile, 2/4-col grid on desktop */}
+            {/* Interchangeable Cards: Horizontal swipe carousel on mobile, 2/4-col grid on desktop */}
             <section className="space-y-3 sm:space-y-4">
               <div className="flex items-center justify-between gap-2.5">
                 <div className="min-w-0">
                   <h2 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                    Accounts ({visibleAccounts.length}
-                    {sortedAccounts.length > visibleAccounts.length
-                      ? ` of ${sortedAccounts.length}`
+                    Cards &amp; Accounts ({visibleGridCardIds.length}
+                    {effectiveCardLayout.order.length > visibleGridCardIds.length
+                      ? ` of ${effectiveCardLayout.order.length}`
                       : ''}
                     )
                   </h2>
                   <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Cash first, followed by highest balances
+                    Drag cards or tap Swap to interchange Total Balance, Cash, and any account
                   </p>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {overflowAccounts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSwapMode((prev) => !prev);
+                      setSelectedSwapId(null);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-[11px] sm:text-xs font-bold border transition cursor-pointer shadow-sm ${
+                      isSwapMode
+                        ? 'bg-accent text-accent-fg border-accent'
+                        : 'bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-white/15'
+                    }`}
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    <span>{isSwapMode ? 'Done' : 'Swap'}</span>
+                  </button>
+
+                  {overflowGridCardIds.length > 0 && (
                     <div className="relative" ref={overflowDropdownRef}>
                       <button
                         type="button"
@@ -1612,9 +2108,9 @@ export function App() {
                         className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-white/15 transition cursor-pointer shadow-sm"
                       >
                         <span>
-                          <span className="sm:hidden">+{overflowAccounts.length} More</span>
+                          <span className="sm:hidden">+{overflowGridCardIds.length} More</span>
                           <span className="hidden sm:inline">
-                            Other Accounts (+{overflowAccounts.length}) ·{' '}
+                            Other Cards (+{overflowGridCardIds.length}) ·{' '}
                             <span className="font-mono text-accent">
                               {formatCurrency(overflowTotalBalance)}
                             </span>
@@ -1632,10 +2128,10 @@ export function App() {
                           <div className="px-4 py-3 border-b border-slate-100 dark:border-white/10 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between">
                             <div>
                               <div className="text-xs font-bold text-slate-900 dark:text-white">
-                                More Accounts
+                                More Cards
                               </div>
                               <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                Higher balances move into the top 4
+                                Tap swap icon to move any card to the top
                               </div>
                             </div>
                             <span className="font-mono text-xs font-bold text-accent">
@@ -1644,62 +2140,117 @@ export function App() {
                           </div>
 
                           <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-white/5">
-                            {overflowAccounts.map((acc) => (
-                              <div
-                                key={acc.id}
-                                className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition"
-                              >
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <BankLogo
-                                    bankIdOrName={acc.bankId}
-                                    accountName={acc.name}
-                                    size="sm"
-                                  />
-                                  <div className="min-w-0">
-                                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
-                                      <span>{acc.name}</span>
-                                      {acc.last4 && (
-                                        <span className="font-mono text-[10px] text-slate-400">
-                                          ••{acc.last4}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                                      {acc.accountType}
-                                      {(accountExpenses[acc.name] || 0) > 0 &&
-                                        ` · Spent -${formatCurrency(accountExpenses[acc.name])}`}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <div className="font-mono text-xs font-extrabold text-slate-900 dark:text-white">
-                                    {formatCurrency(acc.balance)}
-                                  </div>
-                                  <button
-                                    type="button"
-                                    title="Edit Balance"
-                                    onClick={() => {
-                                      setIsOverflowOpen(false);
-                                      setEditingAccount(acc);
-                                    }}
-                                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+                            {overflowGridCardIds.map((cardId) => {
+                              if (cardId === TOTAL_BALANCE_CARD_ID) {
+                                return (
+                                  <div
+                                    key={cardId}
+                                    className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition"
                                   >
-                                    <Edit3 className="w-3.5 h-3.5" />
-                                  </button>
-                                  {!acc.isDefault && (
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      <div className="w-8 h-8 rounded-xl bg-indigo-500/15 flex items-center justify-center text-indigo-600 dark:text-indigo-300 shrink-0">
+                                        <Layers className="w-4 h-4" />
+                                      </div>
+                                      <div className="min-w-0">
+                                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                          Total Balance
+                                        </div>
+                                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                          All {accounts.length} accounts
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <div className="font-mono text-xs font-extrabold text-slate-900 dark:text-white">
+                                        {formatCurrency(totalBalance)}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        title="Move Total Balance to top"
+                                        onClick={() => {
+                                          setIsOverflowOpen(false);
+                                          handleSwapHeroWith(TOTAL_BALANCE_CARD_ID);
+                                        }}
+                                        className="p-1.5 rounded-lg text-slate-400 hover:text-accent hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+                                      >
+                                        <ArrowUpDown className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              }
+
+                              const acc = accounts.find((a) => a.id === cardId);
+                              if (!acc) return null;
+
+                              return (
+                                <div
+                                  key={acc.id}
+                                  className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition"
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <BankLogo
+                                      bankIdOrName={acc.bankId}
+                                      accountName={acc.name}
+                                      size="sm"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                                        <span>{acc.name}</span>
+                                        {acc.last4 && (
+                                          <span className="font-mono text-[10px] text-slate-400">
+                                            ••{acc.last4}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                        {acc.accountType}
+                                        {(accountExpenses[acc.name] || 0) > 0 &&
+                                          ` · Spent -${formatCurrency(accountExpenses[acc.name])}`}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <div className="font-mono text-xs font-extrabold text-slate-900 dark:text-white">
+                                      {formatCurrency(acc.balance)}
+                                    </div>
                                     <button
                                       type="button"
-                                      title="Remove Card"
-                                      onClick={() => handleDeleteAccount(acc)}
-                                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
+                                      title={`Move ${acc.name} to top`}
+                                      onClick={() => {
+                                        setIsOverflowOpen(false);
+                                        handleSwapHeroWith(acc.id);
+                                      }}
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-accent hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
                                     >
-                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <ArrowUpDown className="w-3.5 h-3.5" />
                                     </button>
-                                  )}
+                                    <button
+                                      type="button"
+                                      title="Edit Balance"
+                                      onClick={() => {
+                                        setIsOverflowOpen(false);
+                                        setEditingAccount(acc);
+                                      }}
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                    </button>
+                                    {!acc.isDefault && (
+                                      <button
+                                        type="button"
+                                        title="Remove Card"
+                                        onClick={() => handleDeleteAccount(acc)}
+                                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         </div>
                       )}
@@ -1716,23 +2267,79 @@ export function App() {
                 </div>
               </div>
 
-              <div className="flex overflow-x-auto snap-x snap-mandatory gap-3.5 -mx-4 px-4 pb-2 no-scrollbar sm:mx-0 sm:px-0 sm:pb-0 sm:overflow-visible sm:grid sm:grid-cols-2 lg:grid-cols-4 sm:gap-5">
-                {visibleAccounts.map((acc) => (
-                  <div
-                    key={acc.id}
-                    className="w-[82vw] max-w-[300px] shrink-0 snap-center sm:w-auto sm:max-w-none"
+              {isSwapMode && (
+                <div className="px-3.5 py-2.5 rounded-2xl bg-accent/10 border border-accent/30 flex items-center justify-between gap-2 text-xs text-slate-800 dark:text-slate-100 animate-in fade-in duration-150">
+                  <span>
+                    {selectedSwapId ? (
+                      <>
+                        Selected <strong>{getCardLabel(selectedSwapId)}</strong> — tap any other
+                        card (or the top balance card) to swap positions.
+                      </>
+                    ) : (
+                      'Tap any two cards (including the top card) to interchange their positions.'
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSwapMode(false);
+                      setSelectedSwapId(null);
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-accent text-accent-fg shrink-0 cursor-pointer"
                   >
-                    <AccountCard
-                      account={acc}
-                      monthlyExpense={accountExpenses[acc.name] || 0}
-                      upcomingBillsCount={accountBillsCount[acc.name] || 0}
-                      onEditBalance={(a) => setEditingAccount(a)}
-                      onDeleteAccount={handleDeleteAccount}
-                    />
-                  </div>
-                ))}
+                    Done
+                  </button>
+                </div>
+              )}
 
-                {visibleAccounts.length < 4 && (
+              <div className="flex overflow-x-auto snap-x snap-mandatory gap-3.5 -mx-4 px-4 pb-2 no-scrollbar sm:mx-0 sm:px-0 sm:pb-0 sm:overflow-visible sm:grid sm:grid-cols-2 lg:grid-cols-4 sm:gap-5">
+                {visibleGridCardIds.map((cardId) => {
+                  if (cardId === TOTAL_BALANCE_CARD_ID) {
+                    return (
+                      <div
+                        key={cardId}
+                        className="w-[82vw] max-w-[300px] shrink-0 snap-center sm:w-auto sm:max-w-none"
+                      >
+                        <TotalBalanceCard
+                          totalBalance={totalBalance}
+                          accounts={sortedAccounts}
+                          onMoveToHero={() => handleSwapHeroWith(TOTAL_BALANCE_CARD_ID)}
+                          isSwapMode={isSwapMode}
+                          isSelectedForSwap={selectedSwapId === TOTAL_BALANCE_CARD_ID}
+                          onSelectForSwap={() =>
+                            handleSelectCardInSwapMode(TOTAL_BALANCE_CARD_ID)
+                          }
+                          onDragSwap={handleSwapCards}
+                        />
+                      </div>
+                    );
+                  }
+
+                  const acc = accounts.find((a) => a.id === cardId);
+                  if (!acc) return null;
+
+                  return (
+                    <div
+                      key={acc.id}
+                      className="w-[82vw] max-w-[300px] shrink-0 snap-center sm:w-auto sm:max-w-none"
+                    >
+                      <AccountCard
+                        account={acc}
+                        monthlyExpense={accountExpenses[acc.name] || 0}
+                        upcomingBillsCount={accountBillsCount[acc.name] || 0}
+                        onEditBalance={(a) => setEditingAccount(a)}
+                        onDeleteAccount={handleDeleteAccount}
+                        onMoveToHero={(a) => handleSwapHeroWith(a.id)}
+                        isSwapMode={isSwapMode}
+                        isSelectedForSwap={selectedSwapId === acc.id}
+                        onSelectForSwap={handleSelectCardInSwapMode}
+                        onDragSwap={handleSwapCards}
+                      />
+                    </div>
+                  );
+                })}
+
+                {visibleGridCardIds.length < 4 && (
                   <button
                     type="button"
                     onClick={() => setIsAddAccountOpen(true)}
@@ -1842,6 +2449,14 @@ export function App() {
         onAdd={handleAddTransaction}
         onScheduleFutureIncome={handleScheduleFutureIncome}
         onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
+      />
+
+      <TransferModal
+        isOpen={isTransferModalOpen}
+        accounts={sortedAccounts}
+        initialFromAccount={featuredAccount?.name}
+        onClose={() => setIsTransferModalOpen(false)}
+        onTransfer={handleTransferFunds}
       />
 
       <SalaryCalculatorModal

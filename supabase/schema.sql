@@ -60,7 +60,7 @@ create table if not exists public.transactions (
   user_id uuid not null references auth.users (id) on delete cascade,
   account_name text not null,
   amount numeric(14, 2) not null check (amount >= 0),
-  intent text not null check (intent in ('expense', 'income', 'edit_balance')),
+  intent text not null check (intent in ('expense', 'income', 'edit_balance', 'transfer')),
   category text not null default 'General',
   notes text default '',
   raw_message text,
@@ -68,6 +68,9 @@ create table if not exists public.transactions (
 );
 
 alter table public.transactions drop constraint if exists transactions_account_name_check;
+alter table public.transactions drop constraint if exists transactions_intent_check;
+alter table public.transactions add constraint transactions_intent_check
+  check (intent in ('expense', 'income', 'edit_balance', 'transfer'));
 
 -- 4. Recurring Bills & Salary Schedules table
 create table if not exists public.recurring_items (

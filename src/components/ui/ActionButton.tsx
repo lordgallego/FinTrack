@@ -7,7 +7,7 @@ import React from 'react';
 import { cn } from '@/lib/utils';
 import './action-button.css';
 
-export type ActionButtonIcon = 'save' | 'add' | 'salary' | 'calculator' | 'card';
+export type ActionButtonIcon = 'save' | 'add' | 'salary' | 'calculator' | 'card' | 'transfer';
 
 interface ActionButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   label: string;
@@ -32,6 +32,9 @@ const ICON_PATHS: Record<ActionButtonIcon, React.ReactNode> = {
   ),
   card: (
     <path d="M20 4H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V6c0-1.11-.89-2-2-2zm0 14H4v-6h16v6zm0-10H4V6h16v2z" />
+  ),
+  transfer: (
+    <path d="M7 7h11.17l-2.58-2.59L17 3l5 5-5 5-1.41-1.41L18.17 9H7V7zm10 10H5.83l2.58 2.59L7 21l-5-5 5-5 1.41 1.41L5.83 15H17v2z" />
   ),
 };
 

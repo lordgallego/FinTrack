@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import { Account, AccountName, RecurrenceFrequency, TransactionIntent } from '@/types';
 import { BankLogo } from './BankLogo';
+import { AmountCalculatorInput } from './AmountCalculatorInput';
+import { evaluateExpressionPreview, evaluateMathExpression } from '@/lib/mathEval';
 import {
   diffCalendarDays,
   formatOrdinal,
@@ -145,8 +147,13 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const parsedAmount = parseFloat(amount);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 999_999_999_999) {
+    const parsedAmount = evaluateMathExpression(amount) ?? evaluateExpressionPreview(amount);
+    if (
+      parsedAmount === null ||
+      !Number.isFinite(parsedAmount) ||
+      parsedAmount <= 0 ||
+      parsedAmount > 999_999_999_999
+    ) {
       return;
     }
 
@@ -269,20 +276,14 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
                 </button>
               )}
             </div>
-            <div className="relative">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-mono text-sm">
-                ₱
-              </span>
-              <input
-                type="number"
-                step="0.01"
-                required
-                placeholder="0.00"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className="w-full pl-8 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white font-mono text-lg font-bold placeholder-slate-400 focus:outline-none focus:border-accent"
-              />
-            </div>
+            <AmountCalculatorInput
+              value={amount}
+              onChange={setAmount}
+              required
+              placeholder={
+                intent === 'income' ? '0.00 or 15000 + 2500' : '0.00 or 120 + 85 + 45'
+              }
+            />
           </div>
 
           {/* Account */}

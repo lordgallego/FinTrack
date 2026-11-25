@@ -1,7 +1,8 @@
 import React, { useState, useMemo } from 'react';
-import { Search, Trash2 } from 'lucide-react';
+import { ArrowRight, Search, Trash2 } from 'lucide-react';
 import { Account, Transaction } from '@/types';
 import { formatCurrency, formatDate } from '@/lib/formatters';
+import { parseTransferInfo } from '@/lib/transfers';
 import { BankLogo } from './BankLogo';
 
 interface TransactionListProps {
@@ -23,19 +24,33 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     const names = new Set<string>(accounts.map((a) => a.name));
     transactions.forEach((t) => {
       if (t.accountName) names.add(t.accountName);
+      if (t.intent === 'transfer') {
+        const info = parseTransferInfo(t);
+        if (info.fromAccount) names.add(info.fromAccount);
+        if (info.toAccount) names.add(info.toAccount);
+      }
     });
     return Array.from(names);
   }, [accounts, transactions]);
 
   const filtered = transactions.filter((t) => {
     const q = searchTerm.toLowerCase();
+    const transferInfo = t.intent === 'transfer' ? parseTransferInfo(t) : null;
+
     const matchesSearch =
       t.notes.toLowerCase().includes(q) ||
       t.category.toLowerCase().includes(q) ||
       t.accountName.toLowerCase().includes(q) ||
+      (transferInfo?.toAccount && transferInfo.toAccount.toLowerCase().includes(q)) ||
       (t.rawMessage && t.rawMessage.toLowerCase().includes(q));
 
-    const matchesAccount = selectedAccount === 'all' || t.accountName === selectedAccount;
+    const matchesAccount =
+      selectedAccount === 'all' ||
+      t.accountName === selectedAccount ||
+      (transferInfo !== null &&
+        (transferInfo.fromAccount === selectedAccount ||
+          transferInfo.toAccount === selectedAccount));
+
     const matchesIntent = selectedIntent === 'all' || t.intent === selectedIntent;
 
     return matchesSearch && matchesAccount && matchesIntent;
@@ -52,7 +67,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
             Recent Activity
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Expenses, salary deposits, and balance adjustments
+            Expenses, salary deposits, transfers, and balance adjustments
           </p>
         </div>
 
@@ -90,6 +105,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               <option value="all">All Types</option>
               <option value="expense">Expenses</option>
               <option value="income">Income</option>
+              <option value="transfer">Transfers</option>
               <option value="edit_balance">Adjustments</option>
             </select>
           </div>
@@ -106,6 +122,8 @@ export const TransactionList: React.FC<TransactionListProps> = ({
           filtered.map((t) => {
             const isExpense = t.intent === 'expense';
             const isIncome = t.intent === 'income';
+            const isTransfer = t.intent === 'transfer';
+            const transferInfo = isTransfer ? parseTransferInfo(t) : null;
 
             return (
               <div
@@ -122,9 +140,17 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-sm text-slate-900 dark:text-white truncate">
-                        {t.notes || t.category || 'Transaction'}
+                        {isTransfer && transferInfo?.userNote
+                          ? transferInfo.userNote
+                          : t.notes || t.category || 'Transaction'}
                       </span>
-                      <span className="px-2 py-0.5 text-[10px] font-semibold rounded-md bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-white/10">
+                      <span
+                        className={`px-2 py-0.5 text-[10px] font-semibold rounded-md border ${
+                          isTransfer
+                            ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/25'
+                            : 'bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10'
+                        }`}
+                      >
                         {t.category}
                       </span>
                       {t.rawMessage && (
@@ -136,10 +162,18 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      <span className="font-medium text-slate-700 dark:text-slate-300">
-                        {t.accountName}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      {isTransfer && transferInfo?.toAccount ? (
+                        <span className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-300">
+                          <span>{transferInfo.fromAccount}</span>
+                          <ArrowRight className="w-3 h-3 text-indigo-500" />
+                          <span>{transferInfo.toAccount}</span>
+                        </span>
+                      ) : (
+                        <span className="font-medium text-slate-700 dark:text-slate-300">
+                          {t.accountName}
+                        </span>
+                      )}
                       <span>·</span>
                       <span>{formatDate(t.createdAt)}</span>
                     </div>
@@ -154,11 +188,14 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                           ? 'text-rose-600 dark:text-rose-400'
                           : isIncome
                           ? 'text-emerald-600 dark:text-emerald-400'
+                          : isTransfer
+                          ? 'text-indigo-600 dark:text-indigo-400'
                           : 'text-sky-600 dark:text-sky-400'
                       }`}
                     >
                       {isExpense && '-'}
                       {isIncome && '+'}
+                      {isTransfer && '⇄ '}
                       {formatCurrency(t.amount)}
                     </div>
                     <div className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">

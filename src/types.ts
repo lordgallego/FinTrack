@@ -2,7 +2,9 @@ import type { ThemeMode, ThemePalette } from './lib/themes';
 
 export type AccountName = string;
 
-export type TransactionIntent = 'expense' | 'income' | 'edit_balance';
+export type TransactionIntent = 'expense' | 'income' | 'edit_balance' | 'transfer';
+
+export const TOTAL_BALANCE_CARD_ID = 'total_balance' as const;
 
 export interface Account {
   id: string;
