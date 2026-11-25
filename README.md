@@ -1,0 +1,70 @@
+# FinTrack — Smart Philippine Expense & Account Tracker
+
+A modern personal finance web application tailored for Philippine accounts (**Landbank**, **MariBank**, **GoTyme**, and **Cash**), powered by **Supabase** (Google OAuth + Row Level Security) and integrated with **Telegram** via **Activepieces**.
+
+---
+
+## 🚀 Features
+
+* **Philippine Accounts Hub:**
+  * Real-time balance and outflow tracking for **Landbank**, **MariBank**, **GoTyme**, and physical **Cash**.
+  * Quick-edit balance calibration directly from each account card.
+* **Smart Telegram Integration:**
+  * Connect your Telegram bot with a 1-click deep link (`/start <user_id>`).
+  * Supports natural language expense logging processed through Activepieces + Gemini AI.
+* **Strict Google Authentication:**
+  * Exclusively signs in with Google accounts via Supabase Auth.
+  * Extends your Google profile and binds your unique Telegram Chat ID.
+* **Instant Local Preview (Demo Mode):**
+  * Fully interactive out-of-the-box with sample transactions and accounts before pasting Supabase keys.
+* **Visual Analytics & Activity Feed:**
+  * Breakdown by spending category (Food & Dining, Transport, Utilities, etc.).
+  * Outflow distribution across accounts.
+  * Search, filter by account, filter by type (Expense, Income, Balance Adjustment).
+
+---
+
+## 🛠️ Getting Started
+
+### 1. Install & Run Locally
+
+```bash
+# Navigate to the project directory
+cd "C:\Users\logal\.gemini\antigravity\scratch\expense-tracker"
+
+# Start the Vite development server
+npm run dev
+```
+Open [http://localhost:5173](http://localhost:5173) in your browser.
+
+---
+
+### 2. Connect Supabase & Google Sign-In
+
+1. Copy `.env.example` to `.env`:
+   ```bash
+   cp .env.example .env
+   ```
+2. In your [Supabase Dashboard](https://supabase.com/dashboard):
+   * Go to **Project Settings** -> **API**, and copy your `Project URL` and `anon public` key.
+   * Paste them into `.env`:
+     ```env
+     VITE_SUPABASE_URL=https://your-project.supabase.co
+     VITE_SUPABASE_ANON_KEY=your-anon-key
+     VITE_TELEGRAM_BOT_USERNAME=your_bot_username
+     ```
+3. Run the SQL schema from the project setup in your Supabase **SQL Editor**.
+4. In **Authentication** -> **Providers**:
+   * Turn **OFF** Email provider.
+   * Turn **ON** Google provider with your Google Cloud OAuth credentials.
+
+---
+
+## 🤖 Activepieces Telegram Workflow
+
+1. **Telegram Trigger:** `New Message`
+2. **Supabase Step:** Query `profiles` where `telegram_chat_id == {{trigger.message.chat.id}}`
+3. **Gemini Node:** Convert user message to JSON (`expense`, `income`, `edit_balance`)
+4. **Supabase Step:** Insert into `transactions` table and update `accounts` balance
+5. **Telegram Action:** Send confirmation back to chat!
+
