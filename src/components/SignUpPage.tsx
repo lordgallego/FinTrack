@@ -1,18 +1,5 @@
 import React, { useState } from 'react';
-import {
-  Lock,
-  Mail,
-  User,
-  Eye,
-  EyeOff,
-  CheckCircle2,
-  AlertCircle,
-  ArrowRight,
-  Loader2,
-  Check,
-  Sun,
-  Moon,
-} from 'lucide-react';
+import { Eye, EyeOff, Check, Sun, Moon } from 'lucide-react';
 import { signUpWithEmail, signInWithGoogle, isSupabaseConfigured } from '@/lib/supabase';
 import { ThemeMode } from '@/lib/themes';
 
@@ -162,21 +149,18 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
           </div>
 
           {!isSupabaseConfigured && (
-            <div className="mb-5 p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-              <span>
-                Environment variables <code className="font-mono">VITE_SUPABASE_URL</code> and{' '}
-                <code className="font-mono">VITE_SUPABASE_ANON_KEY</code> are not configured.
-              </span>
+            <div className="mb-5 p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 text-xs text-amber-800 dark:text-amber-200">
+              Environment variables <code className="font-mono">VITE_SUPABASE_URL</code> and{' '}
+              <code className="font-mono">VITE_SUPABASE_ANON_KEY</code> are not configured.
             </div>
           )}
 
           {confirmationEmail ? (
             <div className="text-center space-y-5 py-4">
-              <div className="w-14 h-14 rounded-2xl bg-emerald-100 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-7 h-7 text-emerald-600 dark:text-emerald-400" />
-              </div>
               <div className="space-y-2">
+                <span className="inline-block px-3 py-1 rounded-full text-[11px] font-bold bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
+                  Verification Sent
+                </span>
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white">
                   Check your email
                 </h2>
@@ -189,10 +173,9 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
               <button
                 type="button"
                 onClick={onSwitchToLogin}
-                className="w-full py-3 px-5 rounded-2xl font-bold text-sm bg-accent hover:bg-accent-hover text-accent-fg flex items-center justify-center gap-2 transition shadow-md cursor-pointer"
+                className="w-full py-3 px-5 rounded-2xl font-bold text-sm bg-accent hover:bg-accent-hover text-accent-fg transition shadow-md cursor-pointer"
               >
-                <span>Back to Sign In</span>
-                <ArrowRight className="w-4 h-4" />
+                Back to Sign In
               </button>
             </div>
           ) : (
@@ -200,10 +183,9 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
               {errorMessage && (
                 <div
                   role="alert"
-                  className="mb-5 p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-200 flex items-start gap-2.5"
+                  className="mb-5 p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-200"
                 >
-                  <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-                  <span>{errorMessage}</span>
+                  {errorMessage}
                 </div>
               )}
 
@@ -215,20 +197,17 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
                   >
                     Full Name
                   </label>
-                  <div className="relative">
-                    <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="signup-name"
-                      type="text"
-                      autoComplete="name"
-                      required
-                      maxLength={80}
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Juan Dela Cruz"
-                      className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent transition"
-                    />
-                  </div>
+                  <input
+                    id="signup-name"
+                    type="text"
+                    autoComplete="name"
+                    required
+                    maxLength={80}
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Juan Dela Cruz"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent transition"
+                  />
                 </div>
 
                 <div>
@@ -238,19 +217,16 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
                   >
                     Email
                   </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="signup-email"
-                      type="email"
-                      autoComplete="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent transition"
-                    />
-                  </div>
+                  <input
+                    id="signup-email"
+                    type="email"
+                    autoComplete="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent transition"
+                  />
                 </div>
 
                 <div>
@@ -261,7 +237,6 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
                     Password
                   </label>
                   <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       id="signup-password"
                       type={showPassword ? 'text' : 'password'}
@@ -270,7 +245,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Create a strong password"
-                      className="w-full pl-10 pr-11 py-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent transition"
+                      className="w-full pl-4 pr-11 py-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent transition"
                     />
                     <button
                       type="button"
@@ -330,7 +305,6 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
                     Confirm Password
                   </label>
                   <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       id="signup-confirm-password"
                       type={showConfirmPassword ? 'text' : 'password'}
@@ -339,7 +313,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Re-enter your password"
-                      className="w-full pl-10 pr-11 py-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent transition"
+                      className="w-full pl-4 pr-11 py-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent transition"
                     />
                     <button
                       type="button"
@@ -358,19 +332,9 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
                 <button
                   type="submit"
                   disabled={isSubmitting || !isSupabaseConfigured}
-                  className="w-full py-3.5 px-5 rounded-2xl font-bold text-sm bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed text-accent-fg flex items-center justify-center gap-2 transition shadow-md active:scale-[0.99] cursor-pointer"
+                  className="w-full py-3.5 px-5 rounded-2xl font-bold text-sm bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed text-accent-fg transition shadow-md active:scale-[0.99] cursor-pointer"
                 >
-                  {isSubmitting ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Creating account...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Create Account</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
+                  {isSubmitting ? 'Creating account...' : 'Create Account'}
                 </button>
               </form>
 

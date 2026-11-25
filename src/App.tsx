@@ -11,12 +11,15 @@ import { AddAccountModal } from './components/AddAccountModal';
 import { RecurringBillsSection } from './components/RecurringBillsSection';
 import { AddRecurringModal } from './components/AddRecurringModal';
 import { DueConfirmationModal } from './components/DueConfirmationModal';
-import { ProfileModal } from './components/ProfileModal';
+import { ProfilePanel } from './components/ProfilePanel';
 import { ConfirmDialog, ConfirmDialogState } from './components/ConfirmDialog';
 import {
   SalaryCalculatorModal,
   PayrollSchedulePayload,
 } from './components/SalaryCalculatorModal';
+import { FloatingTabs, AppTabId } from './components/ui/FloatingTabs';
+import { GlowButton } from './components/ui/GlowButton';
+import { CubeLoader } from './components/ui/CubeLoader';
 import { BankLogo } from './components/BankLogo';
 import { LoginPage } from './components/LoginPage';
 import { SignUpPage } from './components/SignUpPage';
@@ -50,14 +53,10 @@ import {
   toCycleKey,
 } from './lib/recurringEngine';
 import {
-  CheckCircle2,
   Plus,
-  CreditCard,
-  Database,
   ChevronDown,
   Edit3,
   Trash2,
-  RefreshCw,
 } from 'lucide-react';
 
 function isMissingSchemaError(err: any): boolean {
@@ -142,8 +141,10 @@ export function App() {
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => getStoredThemeMode());
   const [themePalette, setThemePalette] = useState<ThemePalette>(() => getStoredThemePalette());
 
+  // Navigation tab state
+  const [activeTab, setActiveTab] = useState<AppTabId>('overview');
+
   // Modal states
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isSalaryCalcOpen, setIsSalaryCalcOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [addModalPreset, setAddModalPreset] = useState<{
@@ -1489,12 +1490,7 @@ export function App() {
   if (isLoadingAuth) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center">
-        <div className="w-14 h-14 rounded-2xl bg-slate-900 border border-slate-200 dark:border-white/10 p-3 shadow-lg animate-pulse flex items-center justify-center">
-          <img src="/logo.png" alt="FinTrack" className="w-full h-full object-contain" />
-        </div>
-        <p className="text-xs text-slate-500 dark:text-slate-400 mt-4 font-medium">
-          Loading...
-        </p>
+        <CubeLoader label="Loading FinTrack..." />
       </div>
     );
   }
@@ -1521,11 +1517,10 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col antialiased transition-colors duration-200">
-      {/* Toast */}
+      {/* Toast positioned cleanly above the floating tab bar */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-2xl bg-accent text-accent-fg font-bold text-xs shadow-2xl flex items-center gap-2 animate-in slide-in-from-bottom duration-200">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{toastMessage}</span>
+        <div className="fixed bottom-24 right-6 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 font-semibold text-xs shadow-2xl border border-white/10 dark:border-slate-200 animate-in slide-in-from-bottom duration-200">
+          {toastMessage}
         </div>
       )}
 
@@ -1535,24 +1530,22 @@ export function App() {
         themeMode={themeMode}
         pendingDueCount={allPendingOccurrences.length}
         onToggleThemeMode={handleToggleThemeMode}
-        onOpenProfileModal={() => setIsProfileModalOpen(true)}
+        onOpenProfileTab={() => {
+          setActiveTab('profile');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
         onOpenDueReview={() => {
           setFocusedOccurrence(null);
           setSnoozedKeys([]);
           setIsDueModalOpen(true);
         }}
-        onOpenTelegramModal={() => setIsTelegramModalOpen(true)}
-        onSignOut={handleSignOut}
       />
 
-      {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      {/* Main Content with bottom breathing room for floating tab dock */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-7 pb-28 space-y-8">
         {schemaNotice && (
           <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Database className="w-4 h-4 text-amber-500 shrink-0" />
-              <span>{schemaNotice}</span>
-            </div>
+            <span>{schemaNotice}</span>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
@@ -1564,10 +1557,9 @@ export function App() {
                     true
                   )
                 }
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-100 dark:bg-amber-500/20 hover:bg-amber-200 dark:hover:bg-amber-500/30 text-amber-900 dark:text-amber-200 transition cursor-pointer"
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-100 dark:bg-amber-500/20 hover:bg-amber-200 dark:hover:bg-amber-500/30 text-amber-900 dark:text-amber-200 transition cursor-pointer"
               >
-                <RefreshCw className="w-3 h-3" />
-                <span>Retry Sync</span>
+                Retry Sync
               </button>
               <button
                 type="button"
@@ -1580,240 +1572,249 @@ export function App() {
           </div>
         )}
 
-        {/* Balance Overview, Prominent Actions & Period Summary */}
-        <TotalNetWorth
-          totalBalance={totalBalance}
-          accounts={sortedAccounts}
-          transactions={transactions}
-          recurringItems={recurringItems}
-          onOpenSalaryModal={() => openAddEntryModal('income', 'Salary')}
-          onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
-          onOpenAddModal={() => openAddEntryModal('expense')}
-          onCreditUpcomingSalary={handleQuickConfirmItem}
-          onDeleteUpcomingSalary={handleDeleteRecurring}
-        />
+        {/* TAB 1: Overview (Total Balance, Accounts, Spending by Category, Outflow per Account) */}
+        {activeTab === 'overview' && (
+          <div className="space-y-8 animate-in fade-in duration-200">
+            <TotalNetWorth
+              totalBalance={totalBalance}
+              accounts={sortedAccounts}
+              transactions={transactions}
+              recurringItems={recurringItems}
+              onOpenSalaryModal={() => openAddEntryModal('income', 'Salary')}
+              onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
+              onOpenAddModal={() => openAddEntryModal('expense')}
+              onCreditUpcomingSalary={handleQuickConfirmItem}
+              onDeleteUpcomingSalary={handleDeleteRecurring}
+            />
 
-        {/* Account Cards: Cash first, then Top 3 Largest Balances (Max 4 cards) */}
-        <section className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-accent" />
-                <span>
-                  Accounts ({visibleAccounts.length} of {sortedAccounts.length})
-                </span>
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Cash first, followed by highest balances
-              </p>
-            </div>
+            {/* Account Cards: Cash first, then Top 3 Largest Balances (Max 4 cards) */}
+            <section className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Accounts ({visibleAccounts.length} of {sortedAccounts.length})
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Cash first, followed by highest balances
+                  </p>
+                </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {overflowAccounts.length > 0 && (
-                <div className="relative" ref={overflowDropdownRef}>
-                  <button
-                    type="button"
-                    onClick={() => setIsOverflowOpen((prev) => !prev)}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-white/15 transition cursor-pointer shadow-sm"
-                  >
-                    <span>
-                      Other Accounts (+{overflowAccounts.length}) •{' '}
-                      <span className="font-mono text-accent">
-                        {formatCurrency(overflowTotalBalance)}
-                      </span>
-                    </span>
-                    <ChevronDown
-                      className={`w-4 h-4 text-slate-400 transition-transform ${
-                        isOverflowOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {isOverflowOpen && (
-                    <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-900/95 backdrop-blur-xl shadow-2xl z-30 overflow-hidden animate-in fade-in duration-150">
-                      <div className="px-4 py-3 border-b border-slate-100 dark:border-white/10 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between">
-                        <div>
-                          <div className="text-xs font-bold text-slate-900 dark:text-white">
-                            More Accounts
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Higher balances automatically move into the top 4
-                          </div>
-                        </div>
-                        <span className="font-mono text-xs font-bold text-accent">
-                          {formatCurrency(overflowTotalBalance)}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {overflowAccounts.length > 0 && (
+                    <div className="relative" ref={overflowDropdownRef}>
+                      <button
+                        type="button"
+                        onClick={() => setIsOverflowOpen((prev) => !prev)}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-white/15 transition cursor-pointer shadow-sm"
+                      >
+                        <span>
+                          Other Accounts (+{overflowAccounts.length}) ·{' '}
+                          <span className="font-mono text-accent">
+                            {formatCurrency(overflowTotalBalance)}
+                          </span>
                         </span>
-                      </div>
+                        <ChevronDown
+                          className={`w-4 h-4 text-slate-400 transition-transform ${
+                            isOverflowOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
 
-                      <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-white/5">
-                        {overflowAccounts.map((acc) => (
-                          <div
-                            key={acc.id}
-                            className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <BankLogo
-                                bankIdOrName={acc.bankId}
-                                accountName={acc.name}
-                                size="sm"
-                              />
-                              <div className="min-w-0">
-                                <div className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
-                                  <span>{acc.name}</span>
-                                  {acc.last4 && (
-                                    <span className="font-mono text-[10px] text-slate-400">
-                                      ••{acc.last4}
-                                    </span>
+                      {isOverflowOpen && (
+                        <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-900/95 backdrop-blur-xl shadow-2xl z-30 overflow-hidden animate-in fade-in duration-150">
+                          <div className="px-4 py-3 border-b border-slate-100 dark:border-white/10 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between">
+                            <div>
+                              <div className="text-xs font-bold text-slate-900 dark:text-white">
+                                More Accounts
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Higher balances move into the top 4
+                              </div>
+                            </div>
+                            <span className="font-mono text-xs font-bold text-accent">
+                              {formatCurrency(overflowTotalBalance)}
+                            </span>
+                          </div>
+
+                          <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-white/5">
+                            {overflowAccounts.map((acc) => (
+                              <div
+                                key={acc.id}
+                                className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition"
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <BankLogo
+                                    bankIdOrName={acc.bankId}
+                                    accountName={acc.name}
+                                    size="sm"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                                      <span>{acc.name}</span>
+                                      {acc.last4 && (
+                                        <span className="font-mono text-[10px] text-slate-400">
+                                          ••{acc.last4}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                      {acc.accountType}
+                                      {(accountExpenses[acc.name] || 0) > 0 &&
+                                        ` · Spent -${formatCurrency(accountExpenses[acc.name])}`}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <div className="font-mono text-xs font-extrabold text-slate-900 dark:text-white">
+                                    {formatCurrency(acc.balance)}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    title="Edit Balance"
+                                    onClick={() => {
+                                      setIsOverflowOpen(false);
+                                      setEditingAccount(acc);
+                                    }}
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                  {!acc.isDefault && (
+                                    <button
+                                      type="button"
+                                      title="Remove Card"
+                                      onClick={() => handleDeleteAccount(acc)}
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
                                   )}
                                 </div>
-                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                                  {acc.accountType}
-                                  {(accountExpenses[acc.name] || 0) > 0 &&
-                                    ` • Spent -${formatCurrency(accountExpenses[acc.name])}`}
-                                </div>
                               </div>
-                            </div>
-
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <div className="font-mono text-xs font-extrabold text-slate-900 dark:text-white">
-                                {formatCurrency(acc.balance)}
-                              </div>
-                              <button
-                                type="button"
-                                title="Edit Balance"
-                                onClick={() => {
-                                  setIsOverflowOpen(false);
-                                  setEditingAccount(acc);
-                                }}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
-                              {!acc.isDefault && (
-                                <button
-                                  type="button"
-                                  title="Remove Card"
-                                  onClick={() => handleDeleteAccount(acc)}
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
+                            ))}
                           </div>
-                        ))}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   )}
-                </div>
-              )}
 
-              <button
-                type="button"
-                onClick={() => setIsAddAccountOpen(true)}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 dark:bg-white/10 hover:bg-accent hover:text-accent-fg text-white border border-transparent dark:border-white/15 transition-all cursor-pointer shadow-sm"
-              >
-                <Plus className="w-4 h-4 stroke-[2.5]" />
-                <span>Add Card</span>
-              </button>
-            </div>
+                  <GlowButton
+                    size="sm"
+                    hue={195}
+                    label="Add Card"
+                    activeLabel="Opening..."
+                    onClick={() => setIsAddAccountOpen(true)}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                {visibleAccounts.map((acc) => (
+                  <AccountCard
+                    key={acc.id}
+                    account={acc}
+                    monthlyExpense={accountExpenses[acc.name] || 0}
+                    upcomingBillsCount={accountBillsCount[acc.name] || 0}
+                    onEditBalance={(a) => setEditingAccount(a)}
+                    onDeleteAccount={handleDeleteAccount}
+                  />
+                ))}
+
+                {visibleAccounts.length < 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setIsAddAccountOpen(true)}
+                    className="min-h-[220px] p-6 rounded-2xl border-2 border-dashed border-slate-300 dark:border-white/15 hover:border-accent bg-white/60 dark:bg-slate-900/40 hover:bg-accent/[0.05] flex flex-col items-center justify-center gap-2.5 text-slate-500 dark:text-slate-400 hover:text-accent transition-all group cursor-pointer"
+                  >
+                    <Plus className="w-6 h-6" />
+                    <div className="text-center">
+                      <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                        Add Account Card
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        Add another bank or e-wallet
+                      </div>
+                    </div>
+                  </button>
+                )}
+              </div>
+            </section>
+
+            {/* Spending by Category & Outflow per Account */}
+            <AnalyticsSection transactions={transactions} accounts={sortedAccounts} />
           </div>
+        )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {visibleAccounts.map((acc) => (
-              <AccountCard
-                key={acc.id}
-                account={acc}
-                monthlyExpense={accountExpenses[acc.name] || 0}
-                upcomingBillsCount={accountBillsCount[acc.name] || 0}
-                onEditBalance={(a) => setEditingAccount(a)}
-                onDeleteAccount={handleDeleteAccount}
-              />
-            ))}
-
-            {visibleAccounts.length < 4 && (
-              <button
-                type="button"
-                onClick={() => setIsAddAccountOpen(true)}
-                className="min-h-[220px] p-6 rounded-2xl border-2 border-dashed border-slate-300 dark:border-white/15 hover:border-accent bg-white/60 dark:bg-slate-900/40 hover:bg-accent/[0.05] flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400 hover:text-accent transition-all group cursor-pointer"
-              >
-                <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-white/5 group-hover:bg-accent/15 border border-slate-200 dark:border-white/10 flex items-center justify-center transition">
-                  <Plus className="w-6 h-6" />
-                </div>
-                <div className="text-center">
-                  <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                    Add Account Card
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Add another bank or e-wallet
-                  </div>
-                </div>
-              </button>
-            )}
+        {/* TAB 2: Bills & Salary Schedule */}
+        {activeTab === 'schedules' && (
+          <div className="animate-in fade-in duration-200">
+            <RecurringBillsSection
+              recurringItems={recurringItems}
+              accounts={sortedAccounts}
+              pendingOccurrences={allPendingOccurrences}
+              onAddNew={(kind) => {
+                setEditingRecurring(null);
+                setRecurringModalKind(kind);
+                setIsRecurringModalOpen(true);
+              }}
+              onEditItem={(item) => {
+                setEditingRecurring(item);
+                setRecurringModalKind(item.kind);
+                setIsRecurringModalOpen(true);
+              }}
+              onDeleteItem={handleDeleteRecurring}
+              onOpenDueReview={() => {
+                setFocusedOccurrence(null);
+                setSnoozedKeys([]);
+                setIsDueModalOpen(true);
+              }}
+              onQuickConfirmItem={handleQuickConfirmItem}
+              onQuickConfirmOccurrence={(occ) => {
+                setFocusedOccurrence(occ);
+                setIsDueModalOpen(true);
+              }}
+              onUndoPaidCycle={handleUndoPaidCycle}
+              onLogSalaryNow={() => openAddEntryModal('income', 'Salary')}
+              onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
+            />
           </div>
-        </section>
+        )}
 
-        {/* Bills & Salary Schedule */}
-        <RecurringBillsSection
-          recurringItems={recurringItems}
-          accounts={sortedAccounts}
-          pendingOccurrences={allPendingOccurrences}
-          onAddNew={(kind) => {
-            setEditingRecurring(null);
-            setRecurringModalKind(kind);
-            setIsRecurringModalOpen(true);
-          }}
-          onEditItem={(item) => {
-            setEditingRecurring(item);
-            setRecurringModalKind(item.kind);
-            setIsRecurringModalOpen(true);
-          }}
-          onDeleteItem={handleDeleteRecurring}
-          onOpenDueReview={() => {
-            setFocusedOccurrence(null);
-            setSnoozedKeys([]);
-            setIsDueModalOpen(true);
-          }}
-          onQuickConfirmItem={handleQuickConfirmItem}
-          onQuickConfirmOccurrence={(occ) => {
-            setFocusedOccurrence(occ);
-            setIsDueModalOpen(true);
-          }}
-          onUndoPaidCycle={handleUndoPaidCycle}
-          onLogSalaryNow={() => openAddEntryModal('income', 'Salary')}
-          onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
-        />
+        {/* TAB 3: Profile & Recent Activity */}
+        {activeTab === 'profile' && (
+          <div className="space-y-8 animate-in fade-in duration-200">
+            <ProfilePanel
+              user={user}
+              themeMode={themeMode}
+              themePalette={themePalette}
+              onChangeThemeMode={(m) => setThemeMode(m)}
+              onChangeThemePalette={(p) => setThemePalette(p)}
+              onOpenTelegramModal={() => setIsTelegramModalOpen(true)}
+              onSignOut={handleSignOut}
+              onSaveProfile={handleSaveProfile}
+            />
 
-        {/* Analytics */}
-        <AnalyticsSection transactions={transactions} accounts={sortedAccounts} />
-
-        {/* Activity Feed */}
-        <TransactionList
-          transactions={transactions}
-          accounts={sortedAccounts}
-          onDeleteTransaction={handleDeleteTransaction}
-        />
+            <TransactionList
+              transactions={transactions}
+              accounts={sortedAccounts}
+              onDeleteTransaction={handleDeleteTransaction}
+            />
+          </div>
+        )}
       </main>
 
-      {/* Clean Minimal Footer */}
-      <footer className="border-t border-slate-200/80 dark:border-white/5 py-6 mt-12 text-center text-xs text-slate-400">
-        <div className="max-w-7xl mx-auto px-4">
-          © 2026 FinTrack
-        </div>
-      </footer>
-
-      {/* Modals */}
-      <ProfileModal
-        isOpen={isProfileModalOpen}
-        user={user}
-        themeMode={themeMode}
-        themePalette={themePalette}
-        onClose={() => setIsProfileModalOpen(false)}
-        onChangeThemeMode={(m) => setThemeMode(m)}
-        onChangeThemePalette={(p) => setThemePalette(p)}
-        onSaveProfile={handleSaveProfile}
+      {/* Floating Bottom Tab Navigation (Uiverse Glass Dock) */}
+      <FloatingTabs
+        activeTab={activeTab}
+        onChangeTab={(tab) => {
+          setActiveTab(tab);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        dueCount={allPendingOccurrences.length}
       />
 
+      {/* Modals */}
       <AddAccountModal
         isOpen={isAddAccountOpen}
         onClose={() => setIsAddAccountOpen(false)}

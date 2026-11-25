@@ -1,5 +1,4 @@
 import React from 'react';
-import { Layers, Tag } from 'lucide-react';
 import { Transaction, Account } from '@/types';
 import { formatCurrency } from '@/lib/formatters';
 import { resolveBankOption } from '@/lib/phBanks';
@@ -46,21 +45,17 @@ export const AnalyticsSection: React.FC<AnalyticsSectionProps> = ({
       {/* Category Breakdown */}
       <div className="p-6 rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-slate-900/60 shadow-sm dark:shadow-xl">
         <div className="flex items-center justify-between mb-5">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-accent/15 text-accent">
-              <Tag className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="font-bold text-base text-slate-900 dark:text-white">
-                Spending by Category
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Breakdown of logged expenses
-              </p>
-            </div>
+          <div>
+            <h3 className="font-bold text-base text-slate-900 dark:text-white">
+              Spending by Category
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Breakdown of logged expenses
+            </p>
           </div>
           <span className="text-xs font-mono font-semibold text-slate-500 dark:text-slate-300">
-            {sortedCategories.length} {sortedCategories.length === 1 ? 'category' : 'categories'}
+            {sortedCategories.length}{' '}
+            {sortedCategories.length === 1 ? 'category' : 'categories'}
           </span>
         </div>
 
@@ -106,20 +101,13 @@ export const AnalyticsSection: React.FC<AnalyticsSectionProps> = ({
 
       {/* Account Spending Distribution */}
       <div className="p-6 rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-slate-900/60 shadow-sm dark:shadow-xl">
-        <div className="flex items-center justify-between mb-5">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-accent/15 text-accent">
-              <Layers className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="font-bold text-base text-slate-900 dark:text-white">
-                Outflow per Account
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Spending across your cards
-              </p>
-            </div>
-          </div>
+        <div className="mb-5">
+          <h3 className="font-bold text-base text-slate-900 dark:text-white">
+            Outflow per Account
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Spending across your accounts
+          </p>
         </div>
 
         <div className="space-y-4">

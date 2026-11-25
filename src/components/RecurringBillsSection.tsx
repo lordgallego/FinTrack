@@ -1,20 +1,8 @@
 import React, { useState, useMemo } from 'react';
-import {
-  CalendarClock,
-  Plus,
-  BellRing,
-  Check,
-  Edit3,
-  Trash2,
-  Banknote,
-  Receipt,
-  ChevronLeft,
-  ChevronRight,
-  CalendarRange,
-  Calculator,
-} from 'lucide-react';
+import { Check, Edit3, Trash2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Account, PendingOccurrence, RecurringItem, RecurringKind } from '@/types';
 import { BankLogo } from './BankLogo';
+import { GlowButton } from '@/components/ui/GlowButton';
 import { formatCurrency } from '@/lib/formatters';
 import {
   describeDueSchedule,
@@ -63,7 +51,6 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
   const today = startOfLocalDay();
   const [activeTab, setActiveTab] = useState<RecurringKind>('expense');
   const [rangePreset, setRangePreset] = useState<ScheduleRangePreset>('month');
-  // Month offset relative to current month: 0 = This Month, 1 = Next Month, -1 = Last Month, etc.
   const [monthOffset, setMonthOffset] = useState<number>(0);
 
   const defaultCustomStart = toCycleKey(new Date(today.getFullYear(), today.getMonth(), 1));
@@ -71,7 +58,6 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
   const [customStart, setCustomStart] = useState<string>(defaultCustomStart);
   const [customEnd, setCustomEnd] = useState<string>(defaultCustomEnd);
 
-  // Resolve active [rangeStart, rangeEnd] and human-readable label
   const { rangeStart, rangeEnd, rangeLabel, activeMonthLabel } = useMemo(() => {
     const now = startOfLocalDay();
     const targetMonthBase = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
@@ -140,7 +126,6 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
     [recurringItems]
   );
 
-  // Projected occurrences inside selected date range (for both bills and salaries)
   const projectedExpenses = useMemo(() => {
     if (!rangeStart || !rangeEnd) return [];
     return getOccurrencesInDateRange(expenseItems, rangeStart, rangeEnd, today);
@@ -160,7 +145,6 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
       ? (item.amount + item.amountMax) / 2
       : item.amount;
 
-  // Summary metrics adapted to either the active date range OR All Schedules (monthly estimate)
   const summaryMetrics = useMemo(() => {
     if (rangePreset !== 'all' && rangeStart && rangeEnd) {
       const totalBills = projectedExpenses
@@ -295,74 +279,62 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
 
   return (
     <section className="p-6 rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-slate-900/60 shadow-sm dark:shadow-2xl space-y-5">
-      {/* Header Row */}
+      {/* Header Row — clean typography, no decorative icon boxes */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="p-2.5 rounded-xl bg-accent/15 text-accent shrink-0">
-            <CalendarClock className="w-5 h-5" />
+        <div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
+              Bills &amp; Salary Schedule
+            </h2>
+            {pendingOccurrences.length > 0 && (
+              <button
+                type="button"
+                onClick={onOpenDueReview}
+                className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-500/20 hover:bg-amber-200 dark:hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 transition cursor-pointer"
+              >
+                {pendingOccurrences.length} due confirmation
+                {pendingOccurrences.length === 1 ? '' : 's'}
+              </button>
+            )}
           </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-                Bills &amp; Salary Schedule
-              </h2>
-              {pendingOccurrences.length > 0 && (
-                <button
-                  type="button"
-                  onClick={onOpenDueReview}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-500/20 hover:bg-amber-200 dark:hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 transition cursor-pointer"
-                >
-                  <BellRing className="w-3.5 h-3.5" />
-                  <span>
-                    {pendingOccurrences.length}{' '}
-                    {pendingOccurrences.length === 1 ? 'due confirmation' : 'due confirmations'}
-                  </span>
-                </button>
-              )}
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Showing recurring and one-time schedules for{' '}
-              <span className="font-semibold text-slate-700 dark:text-slate-200">
-                {rangeLabel}
-              </span>
-            </p>
-          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Recurring and one-time schedules for{' '}
+            <span className="font-semibold text-slate-700 dark:text-slate-200">
+              {rangeLabel}
+            </span>
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={onOpenSalaryCalculator}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 transition cursor-pointer"
+            className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 transition cursor-pointer"
           >
-            <Calculator className="w-3.5 h-3.5 text-accent" />
-            <span>Salary Calculator</span>
+            Salary Calculator
           </button>
 
           <button
             type="button"
             onClick={onLogSalaryNow}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 transition cursor-pointer"
+            className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 transition cursor-pointer"
           >
-            <Banknote className="w-4 h-4" />
-            <span>Log Salary</span>
+            Log Salary
           </button>
 
-          <button
-            type="button"
+          <GlowButton
+            size="sm"
+            hue={210}
+            label={activeTab === 'income' ? 'Add Salary' : 'Add Bill'}
+            activeLabel="Opening..."
             onClick={() => onAddNew(activeTab)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-accent hover:bg-accent-hover text-accent-fg transition shadow-sm cursor-pointer"
-          >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>{activeTab === 'income' ? 'Add Salary Schedule' : 'Add Recurring Bill'}</span>
-          </button>
+          />
         </div>
       </div>
 
       {/* Date Range & Month Selector Bar */}
       <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/10 flex flex-col gap-3">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          {/* Month Stepper (quick navigation across any month!) */}
           <div className="flex items-center gap-2">
             <div className="inline-flex items-center rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 p-0.5 shadow-sm">
               <button
@@ -411,7 +383,6 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
             )}
           </div>
 
-          {/* Preset Timeframe Pills */}
           <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10">
             <button
               type="button"
@@ -455,14 +426,13 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
             <button
               type="button"
               onClick={() => setRangePreset('custom')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
                 rangePreset === 'custom'
                   ? 'bg-accent text-accent-fg shadow-sm'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <CalendarRange className="w-3 h-3" />
-              <span>Custom Range</span>
+              Custom Range
             </button>
             <button
               type="button"
@@ -478,7 +448,6 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
           </div>
         </div>
 
-        {/* Custom Date Range Pickers */}
         {rangePreset === 'custom' && (
           <div className="pt-2 border-t border-slate-200/80 dark:border-white/10 flex flex-wrap items-center gap-3 text-xs">
             <div className="flex items-center gap-2">
@@ -502,7 +471,11 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
             <div className="flex flex-wrap items-center gap-1.5 ml-auto">
               {[
                 { label: '1st–15th', s: 1, e: 15 },
-                { label: '16th–End', s: 16, e: new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate() },
+                {
+                  label: '16th–End',
+                  s: 16,
+                  e: new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate(),
+                },
               ].map((cut) => (
                 <button
                   key={cut.label}
@@ -525,7 +498,7 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
         )}
       </div>
 
-      {/* Dynamic Summary Strip for the Selected Timeframe */}
+      {/* Dynamic Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 flex items-center justify-between gap-2">
           <div>
@@ -619,42 +592,34 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
         </div>
       </div>
 
-      {/* Tabs */}
+      {/* Sub-Tabs (clean text, no redundant icons) */}
       <div className="flex items-center gap-2 border-b border-slate-200 dark:border-white/10 pb-3">
         <button
           type="button"
           onClick={() => setActiveTab('expense')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
             activeTab === 'expense'
               ? 'bg-accent/15 text-accent border border-accent/30'
               : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5'
           }`}
         >
-          <Receipt className="w-3.5 h-3.5" />
-          <span>
-            Recurring &amp; Due Bills (
-            {rangePreset === 'all' ? expenseItems.length : projectedExpenses.length})
-          </span>
+          Bills ({rangePreset === 'all' ? expenseItems.length : projectedExpenses.length})
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('income')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
             activeTab === 'income'
               ? 'bg-accent/15 text-accent border border-accent/30'
               : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5'
           }`}
         >
-          <Banknote className="w-3.5 h-3.5" />
-          <span>
-            Salary Schedules (
-            {rangePreset === 'all' ? incomeItems.length : projectedIncomes.length})
-          </span>
+          Salary ({rangePreset === 'all' ? incomeItems.length : projectedIncomes.length})
         </button>
       </div>
 
-      {/* Table Content: Date-Range Projected View vs All Schedules View */}
+      {/* Table */}
       {rangePreset !== 'all' ? (
         activeProjectedList.length === 0 ? (
           <div className="py-10 px-4 text-center rounded-2xl border border-dashed border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-slate-950/40 space-y-3">
@@ -664,18 +629,16 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
                 {rangeLabel}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
-                Switch months, pick a different date range, or add a recurring or one-time{' '}
-                {activeTab === 'income' ? 'salary' : 'bill'}.
+                Switch months, pick a custom date range, or add a new schedule.
               </p>
             </div>
             <div className="flex items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={() => onAddNew(activeTab)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 dark:bg-white/10 hover:bg-slate-800 dark:hover:bg-white/15 text-white transition cursor-pointer"
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 dark:bg-white/10 hover:bg-slate-800 dark:hover:bg-white/15 text-white transition cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{activeTab === 'income' ? 'Add Salary Schedule' : 'Add Bill'}</span>
+                {activeTab === 'income' ? 'Add Salary Schedule' : 'Add Bill'}
               </button>
               {allTemplatesList.length > 0 && (
                 <button
@@ -683,7 +646,7 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
                   onClick={() => setRangePreset('all')}
                   className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-white/10 transition cursor-pointer"
                 >
-                  View All Schedules ({allTemplatesList.length})
+                  All Schedules ({allTemplatesList.length})
                 </button>
               )}
             </div>
@@ -730,7 +693,7 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
                           <span>{item.category}</span>
                           {item.notes && (
                             <>
-                              <span>•</span>
+                              <span>·</span>
                               <span className="truncate max-w-[160px]">{item.notes}</span>
                             </>
                           )}
@@ -826,18 +789,15 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
               {activeTab === 'income' ? 'No salary schedule yet' : 'No recurring bills yet'}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
-              {activeTab === 'income'
-                ? 'Schedule recurring paydays or use Log Salary whenever income arrives.'
-                : 'Add bills with their amount, payment card, due day, and duration.'}
+              Add bills or paydays with their amount, account card, due day, and duration.
             </p>
           </div>
           <button
             type="button"
             onClick={() => onAddNew(activeTab)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 dark:bg-white/10 hover:bg-slate-800 dark:hover:bg-white/15 text-white transition cursor-pointer"
+            className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 dark:bg-white/10 hover:bg-slate-800 dark:hover:bg-white/15 text-white transition cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{activeTab === 'income' ? 'Add Salary Schedule' : 'Add First Bill'}</span>
+            {activeTab === 'income' ? 'Add Salary Schedule' : 'Add First Bill'}
           </button>
         </div>
       ) : (
@@ -875,7 +835,7 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
                         <span>{item.category}</span>
                         {item.notes && (
                           <>
-                            <span>•</span>
+                            <span>·</span>
                             <span className="truncate max-w-[160px]">{item.notes}</span>
                           </>
                         )}

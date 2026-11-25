@@ -1,14 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import {
-  BellRing,
-  CheckCircle2,
-  Clock,
-  SkipForward,
-  X,
-  Calendar,
-  ArrowDownRight,
-  ArrowUpRight,
-} from 'lucide-react';
+import { X } from 'lucide-react';
 import { Account, PendingOccurrence } from '@/types';
 import { BankLogo } from './BankLogo';
 import { formatCurrency } from '@/lib/formatters';
@@ -109,39 +100,28 @@ export const DueConfirmationModal: React.FC<DueConfirmationModalProps> = ({
           <X className="w-5 h-5" />
         </button>
 
-        <div className="relative z-10 flex items-center gap-3 mb-4">
-          <div
-            className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
-              isIncome
-                ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
-                : 'bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400'
-            }`}
-          >
-            <BellRing className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span
-                className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full ${
-                  current.daysPastDue === 0
-                    ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300'
-                    : 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
-                }`}
-              >
-                {current.daysPastDue === 0
-                  ? 'Due Today'
-                  : `Passed ${current.daysPastDue} ${current.daysPastDue === 1 ? 'day' : 'days'} ago`}
+        <div className="relative z-10 mb-4 pr-8">
+          <div className="flex items-center gap-2">
+            <span
+              className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full ${
+                current.daysPastDue === 0
+                  ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                  : 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              {current.daysPastDue === 0
+                ? 'Due Today'
+                : `Passed ${current.daysPastDue} ${current.daysPastDue === 1 ? 'day' : 'days'} ago`}
+            </span>
+            {pendingItems.length > 1 && (
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                1 of {pendingItems.length}
               </span>
-              {pendingItems.length > 1 && (
-                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  1 of {pendingItems.length}
-                </span>
-              )}
-            </div>
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mt-1">
-              {isIncome ? 'Did this salary arrive?' : 'Was this bill paid?'}
-            </h2>
+            )}
           </div>
+          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mt-1.5">
+            {isIncome ? 'Did this salary arrive?' : 'Was this bill paid?'}
+          </h2>
         </div>
 
         <div className="relative z-10 p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200/80 dark:border-white/10 mb-5 space-y-3">
@@ -153,24 +133,19 @@ export const DueConfirmationModal: React.FC<DueConfirmationModalProps> = ({
                   {current.item.category}
                 </span>
               </div>
-              <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mt-1">
-                <Calendar className="w-3.5 h-3.5" />
-                <span>Due {formattedDueDate}</span>
+              <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Due {formattedDueDate}
               </div>
             </div>
             <div
-              className={`font-mono font-bold text-sm px-2.5 py-1 rounded-xl flex items-center gap-1 ${
+              className={`font-mono font-bold text-sm px-2.5 py-1 rounded-xl ${
                 isIncome
                   ? 'bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                   : 'bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300'
               }`}
             >
-              {isIncome ? (
-                <ArrowDownRight className="w-3.5 h-3.5" />
-              ) : (
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              )}
-              <span>{formatRecurringAmount(current.item)}</span>
+              {isIncome ? '+' : '-'}
+              {formatRecurringAmount(current.item)}
             </div>
           </div>
 
@@ -242,16 +217,13 @@ export const DueConfirmationModal: React.FC<DueConfirmationModalProps> = ({
           <button
             type="submit"
             disabled={isProcessing}
-            className="w-full py-3.5 px-4 rounded-2xl font-bold text-sm bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-fg flex items-center justify-center gap-2 transition shadow-md cursor-pointer"
+            className="w-full py-3.5 px-4 rounded-2xl font-bold text-sm bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-fg transition shadow-md cursor-pointer"
           >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>
-              {isProcessing
-                ? 'Updating...'
-                : isIncome
-                ? `Yes, Received — Credit ${selectedAccount}`
-                : `Yes, Paid — Deduct from ${selectedAccount}`}
-            </span>
+            {isProcessing
+              ? 'Updating...'
+              : isIncome
+              ? `Yes, Received — Credit ${selectedAccount}`
+              : `Yes, Paid — Deduct from ${selectedAccount}`}
           </button>
 
           <div className="grid grid-cols-2 gap-2">
@@ -259,19 +231,17 @@ export const DueConfirmationModal: React.FC<DueConfirmationModalProps> = ({
               type="button"
               disabled={isProcessing}
               onClick={() => onRemindLater(current)}
-              className="py-2.5 px-3 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
+              className="py-2.5 px-3 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
             >
-              <Clock className="w-3.5 h-3.5 text-amber-500" />
-              <span>Not Yet</span>
+              Not Yet
             </button>
             <button
               type="button"
               disabled={isProcessing}
               onClick={handleSkip}
-              className="py-2.5 px-3 rounded-xl text-xs font-semibold bg-slate-100/70 dark:bg-slate-800/60 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center gap-1.5 transition cursor-pointer"
+              className="py-2.5 px-3 rounded-xl text-xs font-semibold bg-slate-100/70 dark:bg-slate-800/60 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition cursor-pointer"
             >
-              <SkipForward className="w-3.5 h-3.5" />
-              <span>Skip Cycle</span>
+              Skip Cycle
             </button>
           </div>
         </form>

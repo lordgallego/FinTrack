@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { X, ChevronDown, Search, Check, CreditCard, AlertCircle } from 'lucide-react';
+import { X, ChevronDown, Search, Check } from 'lucide-react';
 import { PH_BANKS, PHBankOption } from '@/lib/phBanks';
 import { BankLogo } from './BankLogo';
 import { formatCurrency } from '@/lib/formatters';
@@ -163,18 +163,13 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
           <X className="w-5 h-5" />
         </button>
 
-        <div className="flex items-center gap-2.5 mb-1">
-          <div className="p-2 rounded-xl bg-accent/15 text-accent">
-            <CreditCard className="w-5 h-5" />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-              Add Account Card
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Select your bank or e-wallet and set its starting balance
-            </p>
-          </div>
+        <div className="mb-1 pr-8">
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+            Add Account Card
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Select your bank or e-wallet and set its starting balance
+          </p>
         </div>
 
         {/* Live Card Preview */}
@@ -205,9 +200,8 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
         </div>
 
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-200 flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-            <span>{error}</span>
+          <div className="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-200">
+            {error}
           </div>
         )}
 

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, CalendarClock, Banknote, Repeat, AlertCircle } from 'lucide-react';
+import { X } from 'lucide-react';
 import {
   Account,
   DurationType,
@@ -258,26 +258,17 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
           <X className="w-5 h-5" />
         </button>
 
-        <div className="flex items-center gap-2.5 mb-4">
-          <div className="p-2 rounded-xl bg-accent/15 text-accent">
-            {kind === 'income' ? (
-              <Banknote className="w-5 h-5" />
-            ) : (
-              <CalendarClock className="w-5 h-5" />
-            )}
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-              {editingItem
-                ? `Edit ${kind === 'income' ? 'Salary Schedule' : 'Recurring Bill'}`
-                : kind === 'income'
-                ? 'Add Salary Schedule'
-                : 'Add Recurring Bill'}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Set the due date, account, and duration
-            </p>
-          </div>
+        <div className="mb-4 pr-8">
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+            {editingItem
+              ? `Edit ${kind === 'income' ? 'Salary Schedule' : 'Recurring Bill'}`
+              : kind === 'income'
+              ? 'Add Salary Schedule'
+              : 'Add Recurring Bill'}
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Set the due date, account, and duration
+          </p>
         </div>
 
         <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-white/10 mb-5">
@@ -306,9 +297,8 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
         </div>
 
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-200 flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-            <span>{error}</span>
+          <div className="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-200">
+            {error}
           </div>
         )}
 
@@ -425,9 +415,8 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
           </div>
 
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/10 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
-              <Repeat className="w-3.5 h-3.5 text-accent" />
-              <span>Schedule &amp; Duration</span>
+            <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+              Schedule &amp; Duration
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
