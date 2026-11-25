@@ -1,0 +1,108 @@
+/*
+ * From Uiverse.io by Peary74 - https://uiverse.io/Peary74/kind-cougar-54
+ * MIT License, Copyright (c) Peary74 (Peary)
+ */
+
+.uiv-peary-btn {
+  font-family: inherit;
+  font-size: 0.92rem;
+  background: var(--uiv-act-bg, #212121);
+  color: var(--uiv-act-text, #ffffff);
+  fill: var(--uiv-act-icon, rgb(155, 153, 153));
+  padding: 0.65em 1.05em;
+  padding-left: 0.9em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border: 1px solid var(--uiv-act-border, transparent);
+  border-radius: 15px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  user-select: none;
+  box-shadow: 0 6px 16px -6px rgb(var(--accent-rgb, 16 185 129) / 0.42);
+  transition:
+    background 0.25s ease,
+    border-color 0.25s ease,
+    transform 0.15s ease,
+    box-shadow 0.25s ease;
+}
+
+.uiv-peary-btn--sm {
+  font-size: 0.8rem;
+  padding: 0.6em 0.95em;
+  padding-left: 0.8em;
+  border-radius: 13px;
+}
+
+@media (max-width: 639px) {
+  .uiv-peary-btn {
+    font-size: 0.8rem;
+    padding: 0.65em 0.75em;
+    border-radius: 13px;
+  }
+}
+
+.uiv-peary-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.uiv-peary-svg-wrapper-1 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.uiv-peary-svg-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.3s ease-in-out;
+}
+
+.uiv-peary-icon {
+  display: block;
+  width: 1.3em;
+  height: 1.3em;
+  fill: inherit;
+  transform-origin: center center;
+  transition:
+    transform 0.3s ease-in-out,
+    fill 0.3s ease-in-out;
+}
+
+.uiv-peary-label {
+  display: block;
+  margin-left: 0.38em;
+  transition: all 0.3s ease-in-out;
+}
+
+@media (hover: hover) {
+  .uiv-peary-btn:hover:not(:disabled) {
+    background: var(--uiv-act-hover-bg, #000000);
+    box-shadow: 0 10px 22px -6px rgb(var(--accent-rgb, 16 185 129) / 0.52);
+  }
+
+  .uiv-peary-btn:hover:not(:disabled) .uiv-peary-svg-wrapper {
+    transform: scale(1.25);
+    transition: 0.5s linear;
+  }
+
+  .uiv-peary-btn:hover:not(:disabled) .uiv-peary-icon {
+    transform: translateX(var(--uiv-peary-slide, 1.2em)) scale(1.1);
+    fill: var(--uiv-act-icon-hover, #ffffff);
+  }
+
+  .uiv-peary-btn:hover:not(:disabled) .uiv-peary-label {
+    opacity: 0;
+    transition: 0.5s linear;
+  }
+}
+
+.uiv-peary-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}

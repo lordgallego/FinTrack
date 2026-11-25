@@ -8,7 +8,7 @@ import {
   isSafeAvatarUrl,
   processAvatarFile,
 } from '@/lib/themes';
-import { GlowButton } from '@/components/ui/GlowButton';
+import { ActionButton } from '@/components/ui/ActionButton';
 
 interface ProfilePanelProps {
   user: UserProfile;
@@ -124,7 +124,7 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
   };
 
   return (
-    <section className="p-6 rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-slate-900/60 shadow-sm dark:shadow-2xl space-y-6">
+    <section className="p-4 sm:p-6 rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-slate-900/60 shadow-sm dark:shadow-2xl space-y-5 sm:space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
@@ -321,12 +321,14 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
           </div>
 
           <div className="flex justify-end pt-1">
-            <GlowButton
+            <ActionButton
               type="submit"
               disabled={isSaving}
+              icon="save"
               label={isSaving ? 'Saving...' : 'Save Changes'}
-              activeLabel="Saving..."
+              mobileLabel={isSaving ? 'Saving...' : 'Save'}
               size="sm"
+              className="w-full sm:w-auto"
             />
           </div>
         </div>

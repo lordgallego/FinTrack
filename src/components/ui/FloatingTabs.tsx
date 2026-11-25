@@ -22,7 +22,7 @@ export const FloatingTabs: React.FC<FloatingTabsProps> = ({
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-4 left-0 right-0 z-40 flex justify-center pointer-events-none px-3"
+      className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-0 right-0 z-40 flex justify-center pointer-events-none px-3"
     >
       <div className="uiv-tab-menu pointer-events-auto" role="tablist">
         {/* Tab 1: Overview (Total Balance, Accounts, Spending by Category, Outflow per Account) */}
@@ -70,7 +70,10 @@ export const FloatingTabs: React.FC<FloatingTabsProps> = ({
             />
           </svg>
           {dueCount > 0 && <span className="uiv-tab-badge">{dueCount}</span>}
-          <span className="uiv-tab-item-label">Bills &amp; Salary</span>
+          <span className="uiv-tab-item-label">
+            <span className="sm:hidden">Bills</span>
+            <span className="hidden sm:inline">Bills &amp; Salary</span>
+          </span>
         </button>
 
         {/* Tab 3: Profile & Recent Activity */}
@@ -96,7 +99,10 @@ export const FloatingTabs: React.FC<FloatingTabsProps> = ({
               clipRule="evenodd"
             />
           </svg>
-          <span className="uiv-tab-item-label">Profile &amp; Activity</span>
+          <span className="uiv-tab-item-label">
+            <span className="sm:hidden">Profile</span>
+            <span className="hidden sm:inline">Profile &amp; Activity</span>
+          </span>
         </button>
       </div>
     </nav>

@@ -87,6 +87,12 @@ export function applyThemeToDocument(mode: ThemeMode, palette: ThemePalette): vo
   }
   root.setAttribute('data-theme', palette);
 
+  // Keep PWA mobile browser status bar synced with light/dark mode
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', mode === 'dark' ? '#030712' : '#f8fafc');
+  }
+
   try {
     localStorage.setItem(MODE_STORAGE_KEY, mode);
     localStorage.setItem(PALETTE_STORAGE_KEY, palette);

@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { ChevronDown, Trash2 } from 'lucide-react';
+import React, { useState, useMemo, useRef } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import { Account, RecurringItem, Transaction } from '@/types';
 import { formatCurrency } from '@/lib/formatters';
 import {
@@ -9,7 +9,7 @@ import {
   diffCalendarDays,
 } from '@/lib/recurringEngine';
 import { BankLogo } from './BankLogo';
-import { GlowButton } from '@/components/ui/GlowButton';
+import { ActionButton } from '@/components/ui/ActionButton';
 import { RollingBalance } from '@/components/ui/RollingBalance';
 
 type SummaryPeriod = 'today' | 'week' | 'month' | 'last30' | 'year' | 'all' | 'custom';
@@ -51,10 +51,19 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
   const todayStr = toCycleKey(today);
   const firstOfMonthStr = toCycleKey(new Date(today.getFullYear(), today.getMonth(), 1));
 
+  // Slide 0 = Total Balance, Slide 1 = Cash Flow Summary
+  const [activeSlide, setActiveSlide] = useState<0 | 1>(0);
+  const [dragOffsetPx, setDragOffsetPx] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+
   const [period, setPeriod] = useState<SummaryPeriod>('month');
   const [customStart, setCustomStart] = useState<string>(firstOfMonthStr);
   const [customEnd, setCustomEnd] = useState<string>(todayStr);
   const [showAllUpcoming, setShowAllUpcoming] = useState<boolean>(false);
+
+  const touchStartRef = useRef<{ x: number; y: number; locked: 'x' | 'y' | null } | null>(
+    null
+  );
 
   const { periodTransactions, periodLabel, periodDays } = useMemo(() => {
     const now = startOfLocalDay();
@@ -157,287 +166,447 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
       ? accounts
           .slice(0, 4)
           .map((a) => a.name)
-          .join(', ') + (accounts.length > 4 ? ` +${accounts.length - 4} more` : '')
+          .join(', ') + (accounts.length > 4 ? ` +${accounts.length - 4}` : '')
       : 'No accounts yet';
 
-  return (
-    <section className="space-y-4">
-      <div className="p-6 rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-gradient-to-br dark:from-slate-900 dark:via-slate-900/95 dark:to-slate-950 shadow-sm dark:shadow-2xl relative overflow-hidden space-y-6">
-        <div className="absolute top-0 right-1/4 w-96 h-96 bg-accent/10 rounded-full blur-3xl pointer-events-none" />
+  // Touch swipe handlers (axis-locked so vertical scroll is never interrupted)
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('select, input')) return;
+    const t = e.touches[0];
+    touchStartRef.current = { x: t.clientX, y: t.clientY, locked: null };
+  };
 
-        {/* Top Row: Total Balance + Uiverse GlowButtons */}
-        <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-1">
-            <div className="text-xs uppercase tracking-wider font-bold text-slate-500 dark:text-slate-400">
-              Total Balance · {accounts.length}{' '}
-              {accounts.length === 1 ? 'Account' : 'Accounts'}
-            </div>
-            <div className="text-4xl sm:text-5xl font-black text-slate-900 dark:text-white font-mono tracking-tight">
-              <RollingBalance value={totalBalance} />
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 pt-0.5">
-              {accountSummary}
-            </p>
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!touchStartRef.current) return;
+    const t = e.touches[0];
+    const dx = t.clientX - touchStartRef.current.x;
+    const dy = t.clientY - touchStartRef.current.y;
+
+    if (!touchStartRef.current.locked) {
+      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+        touchStartRef.current.locked = 'x';
+        setIsDragging(true);
+      } else if (Math.abs(dy) > 8) {
+        touchStartRef.current.locked = 'y';
+        return;
+      } else {
+        return;
+      }
+    }
+
+    if (touchStartRef.current.locked === 'x') {
+      // Soft resistance at outer edges
+      const atLeftEdge = activeSlide === 0 && dx > 0;
+      const atRightEdge = activeSlide === 1 && dx < 0;
+      const damped = atLeftEdge || atRightEdge ? dx * 0.22 : dx;
+      setDragOffsetPx(damped);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (touchStartRef.current?.locked === 'x') {
+      if (dragOffsetPx < -48 && activeSlide === 0) {
+        setActiveSlide(1);
+      } else if (dragOffsetPx > 48 && activeSlide === 1) {
+        setActiveSlide(0);
+      }
+    }
+    touchStartRef.current = null;
+    setIsDragging(false);
+    setDragOffsetPx(0);
+  };
+
+  return (
+    <section className="space-y-3">
+      {/* Integrated Swipeable Hero Card (Slide 0: Total Balance, Slide 1: Cash Flow Summary) */}
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        className="rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-gradient-to-br dark:from-slate-900 dark:via-slate-900/95 dark:to-slate-950 shadow-sm dark:shadow-2xl relative overflow-hidden"
+      >
+        <div className="absolute top-0 right-1/4 w-72 sm:w-96 h-72 sm:h-96 bg-accent/10 rounded-full blur-3xl pointer-events-none" />
+
+        {/* Clean Top Slide Header */}
+        <div className="relative px-4 pt-4 sm:px-6 sm:pt-5 flex items-center justify-between gap-2">
+          <div className="inline-flex items-center p-0.5 rounded-full bg-slate-100 dark:bg-slate-950/80 border border-slate-200/80 dark:border-white/10">
+            <button
+              type="button"
+              onClick={() => setActiveSlide(0)}
+              className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                activeSlide === 0
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              Balance
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSlide(1)}
+              className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                activeSlide === 1
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              Summary
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <GlowButton
-              label="Payroll Calc"
-              activeLabel="Opening..."
-              showSparkle
-              onClick={onOpenSalaryCalculator}
-            />
-            <GlowButton
-              label="Log Salary"
-              activeLabel="Logging..."
-              onClick={onOpenSalaryModal}
-            />
-            <GlowButton
-              label="Add Entry"
-              activeLabel="Opening..."
-              onClick={onOpenAddModal}
-            />
+          <button
+            type="button"
+            onClick={() => setActiveSlide(activeSlide === 0 ? 1 : 0)}
+            className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-accent transition cursor-pointer"
+          >
+            {activeSlide === 0 ? (
+              <>
+                <span>{periodLabel}</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </>
+            ) : (
+              <>
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Balance</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Horizontal Slide Track */}
+        <div className="relative overflow-hidden">
+          <div
+            className="flex"
+            style={{
+              transform: `translate3d(calc(-${activeSlide * 100}% + ${dragOffsetPx}px), 0, 0)`,
+              transition: isDragging
+                ? 'none'
+                : 'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+          >
+            {/* SLIDE 0: Total Balance + Theme-Adaptive Action Buttons */}
+            <div className="w-full shrink-0 px-4 pt-4 pb-3 sm:px-6 sm:pt-5 sm:pb-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-5">
+                <div className="min-w-0 space-y-1">
+                  <div className="text-[11px] uppercase tracking-wider font-bold text-slate-500 dark:text-slate-400">
+                    Total Balance · {accounts.length}{' '}
+                    {accounts.length === 1 ? 'Account' : 'Accounts'}
+                  </div>
+                  <div className="text-3xl sm:text-5xl font-black text-slate-900 dark:text-white font-mono tracking-tight">
+                    <RollingBalance value={totalBalance} />
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {accountSummary}
+                  </p>
+                </div>
+
+                {/* Responsive Action Bar: 3 equal columns on mobile, crisp row on desktop */}
+                <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5 shrink-0">
+                  <ActionButton
+                    icon="add"
+                    label="Add Entry"
+                    mobileLabel="Add"
+                    onClick={onOpenAddModal}
+                    className="w-full sm:w-auto"
+                  />
+                  <ActionButton
+                    icon="salary"
+                    label="Log Salary"
+                    mobileLabel="Salary"
+                    onClick={onOpenSalaryModal}
+                    className="w-full sm:w-auto"
+                  />
+                  <ActionButton
+                    icon="calculator"
+                    label="Payroll Calc"
+                    mobileLabel="Payroll"
+                    onClick={onOpenSalaryCalculator}
+                    className="w-full sm:w-auto"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* SLIDE 1: Integrated Period Summary */}
+            <div className="w-full shrink-0 px-4 pt-3.5 pb-3 sm:px-6 sm:pt-4 sm:pb-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
+                  {periodLabel}
+                </span>
+
+                {/* Compact native dropdown on mobile */}
+                <select
+                  aria-label="Summary period"
+                  value={period}
+                  onChange={(e) => setPeriod(e.target.value as SummaryPeriod)}
+                  className="md:hidden px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-accent"
+                >
+                  {PERIOD_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                {/* Crisp single-row pill selector on desktop */}
+                <div className="hidden md:flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-950/80 border border-slate-200 dark:border-white/10">
+                  {PERIOD_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPeriod(opt.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                        period === opt.id
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {period === 'custom' && (
+                <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/10 text-xs">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+                      From
+                    </span>
+                    <input
+                      type="date"
+                      value={customStart}
+                      onChange={(e) => setCustomStart(e.target.value)}
+                      className="min-w-0 flex-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white text-[11px]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+                      To
+                    </span>
+                    <input
+                      type="date"
+                      value={customEnd}
+                      onChange={(e) => setCustomEnd(e.target.value)}
+                      className="min-w-0 flex-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white text-[11px]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                <div className="p-3 sm:p-3.5 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/80 dark:border-white/5 min-w-0">
+                  <div className="text-[10px] sm:text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
+                    Expenses
+                  </div>
+                  <div className="text-base sm:text-lg font-extrabold text-rose-600 dark:text-rose-400 font-mono mt-0.5 truncate">
+                    -{formatCurrency(periodExpense)}
+                  </div>
+                  <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                    {periodExpenseTx.length}{' '}
+                    {periodExpenseTx.length === 1 ? 'entry' : 'entries'}
+                    {periodDays > 1 && periodExpense > 0
+                      ? ` · ${formatCurrency(avgDailyExpense)}/d`
+                      : ''}
+                  </div>
+                </div>
+
+                <div className="p-3 sm:p-3.5 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/80 dark:border-white/5 min-w-0">
+                  <div className="text-[10px] sm:text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
+                    Income
+                  </div>
+                  <div className="text-base sm:text-lg font-extrabold text-emerald-600 dark:text-emerald-400 font-mono mt-0.5 truncate">
+                    +{formatCurrency(periodIncome)}
+                  </div>
+                  <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                    {periodIncomeTx.length}{' '}
+                    {periodIncomeTx.length === 1 ? 'deposit' : 'deposits'}
+                  </div>
+                </div>
+
+                <div className="p-3 sm:p-3.5 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/80 dark:border-white/5 min-w-0">
+                  <div className="text-[10px] sm:text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
+                    Net Flow
+                  </div>
+                  <div
+                    className={`text-base sm:text-lg font-extrabold font-mono mt-0.5 truncate ${
+                      netCashFlow >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {netCashFlow >= 0 ? '+' : ''}
+                    {formatCurrency(netCashFlow)}
+                  </div>
+                  <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                    {periodIncome > 0
+                      ? `${Math.round((netCashFlow / periodIncome) * 100)}% retained`
+                      : 'In minus out'}
+                  </div>
+                </div>
+
+                <div className="p-3 sm:p-3.5 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/80 dark:border-white/5 min-w-0">
+                  <div className="text-[10px] sm:text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
+                    Top Category
+                  </div>
+                  <div className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate mt-0.5">
+                    {topCategory ? topCategory.name : '—'}
+                  </div>
+                  <div className="text-[10px] sm:text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                    {topCategory ? formatCurrency(topCategory.amount) : 'No expenses'}
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* Upcoming Scheduled Deposits (expandable, clean typography) */}
-        {upcomingSalaries.length > 0 && (
-          <div className="relative rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 overflow-hidden">
-            <div className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center gap-2">
-                  <span>Upcoming Deposit</span>
-                  <span className="font-mono">
-                    {formatCurrency(upcomingSalaries[0].item.amount)}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-900/70 text-[11px] text-slate-700 dark:text-slate-200 border border-emerald-200/70 dark:border-white/10">
-                    <BankLogo
-                      bankIdOrName={
-                        accounts.find((a) => a.name === upcomingSalaries[0].item.accountName)
-                          ?.bankId
-                      }
-                      accountName={upcomingSalaries[0].item.accountName}
-                      size="xs"
-                    />
-                    {upcomingSalaries[0].item.accountName}
-                  </span>
-                </div>
-                <p className="text-[11px] text-emerald-700 dark:text-emerald-300/85 mt-1">
-                  {upcomingSalaries[0].item.name} ·{' '}
-                  {new Intl.DateTimeFormat('en-US', {
-                    month: 'short',
-                    day: 'numeric',
-                    year: 'numeric',
-                  }).format(upcomingSalaries[0].dueDate)}{' '}
-                  (
-                  {upcomingSalaries[0].daysUntil === 1
-                    ? 'tomorrow'
-                    : `in ${upcomingSalaries[0].daysUntil} days`}
-                  )
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {upcomingSalaries.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllUpcoming((prev) => !prev)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-white/80 dark:bg-slate-900/70 hover:bg-white dark:hover:bg-slate-900 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-500/30 transition cursor-pointer"
-                  >
-                    <span>
-                      {showAllUpcoming ? 'Hide' : `View all (${upcomingSalaries.length})`}
-                    </span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 transition-transform ${
-                        showAllUpcoming ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => onCreditUpcomingSalary(upcomingSalaries[0].item)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer"
-                >
-                  Credit Early
-                </button>
-              </div>
-            </div>
-
-            {showAllUpcoming && upcomingSalaries.length > 1 && (
-              <div className="border-t border-emerald-200/80 dark:border-emerald-500/20 divide-y divide-emerald-200/60 dark:divide-emerald-500/15 bg-white/55 dark:bg-slate-950/35">
-                {upcomingSalaries.slice(1).map((entry) => (
-                  <div
-                    key={entry.item.id}
-                    className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <BankLogo
-                        bankIdOrName={
-                          accounts.find((a) => a.name === entry.item.accountName)?.bankId
-                        }
-                        accountName={entry.item.accountName}
-                        size="xs"
-                      />
-                      <div className="min-w-0">
-                        <div className="font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
-                          <span className="truncate">{entry.item.name}</span>
-                          <span className="font-mono text-emerald-700 dark:text-emerald-300">
-                            +{formatCurrency(entry.item.amount)}
-                          </span>
-                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                            → {entry.item.accountName}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {new Intl.DateTimeFormat('en-US', {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric',
-                          }).format(entry.dueDate)}{' '}
-                          ({entry.daysUntil === 1 ? 'tomorrow' : `in ${entry.daysUntil} days`})
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onCreditUpcomingSalary(entry.item)}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-100 dark:bg-emerald-500/20 hover:bg-emerald-200 dark:hover:bg-emerald-500/30 text-emerald-800 dark:text-emerald-200 transition cursor-pointer"
-                      >
-                        Credit Early
-                      </button>
-                      <button
-                        type="button"
-                        title="Delete scheduled deposit"
-                        onClick={() => onDeleteUpcomingSalary(entry.item)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Period Filter Controls + Clean Typographic KPI Tiles (no decorative icon clutter) */}
-        <div className="relative pt-5 border-t border-slate-200/80 dark:border-white/10 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Summary · {periodLabel}
-            </span>
-
-            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-950/80 border border-slate-200 dark:border-white/10">
-              {PERIOD_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setPeriod(opt.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                    period === opt.id
-                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {period === 'custom' && (
-            <div className="flex flex-wrap items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/10 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-slate-500 dark:text-slate-400">From</span>
-                <input
-                  type="date"
-                  value={customStart}
-                  onChange={(e) => setCustomStart(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white text-xs"
-                />
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-slate-500 dark:text-slate-400">To</span>
-                <input
-                  type="date"
-                  value={customEnd}
-                  onChange={(e) => setCustomEnd(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white text-xs"
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/80 dark:border-white/5">
-              <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
-                Expenses
-              </div>
-              <div className="text-lg font-extrabold text-rose-600 dark:text-rose-400 font-mono mt-1 truncate">
-                -{formatCurrency(periodExpense)}
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                {periodExpenseTx.length}{' '}
-                {periodExpenseTx.length === 1 ? 'entry' : 'entries'}
-                {periodDays > 1 && periodExpense > 0
-                  ? ` · ${formatCurrency(avgDailyExpense)}/day`
-                  : ''}
-              </div>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/80 dark:border-white/5">
-              <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
-                Income
-              </div>
-              <div className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400 font-mono mt-1 truncate">
-                +{formatCurrency(periodIncome)}
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                {periodIncomeTx.length}{' '}
-                {periodIncomeTx.length === 1 ? 'deposit' : 'deposits'}
-              </div>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/80 dark:border-white/5">
-              <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
-                Net Cash Flow
-              </div>
-              <div
-                className={`text-lg font-extrabold font-mono mt-1 truncate ${
-                  netCashFlow >= 0
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-rose-600 dark:text-rose-400'
-                }`}
-              >
-                {netCashFlow >= 0 ? '+' : ''}
-                {formatCurrency(netCashFlow)}
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                {periodIncome > 0
-                  ? `${Math.round((netCashFlow / periodIncome) * 100)}% retained`
-                  : 'Income minus expenses'}
-              </div>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/80 dark:border-white/5">
-              <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
-                Top Category
-              </div>
-              <div className="text-base font-extrabold text-slate-900 dark:text-white truncate mt-1">
-                {topCategory ? topCategory.name : '—'}
-              </div>
-              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
-                {topCategory ? formatCurrency(topCategory.amount) : 'No expenses'}
-              </div>
-            </div>
-          </div>
+        {/* Minimal Slide Pagination Dots */}
+        <div className="relative pb-3.5 flex items-center justify-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Show total balance"
+            onClick={() => setActiveSlide(0)}
+            className={`h-1.5 rounded-full transition-all cursor-pointer ${
+              activeSlide === 0
+                ? 'w-5 bg-accent'
+                : 'w-1.5 bg-slate-300 dark:bg-white/20 hover:bg-slate-400'
+            }`}
+          />
+          <button
+            type="button"
+            aria-label="Show period summary"
+            onClick={() => setActiveSlide(1)}
+            className={`h-1.5 rounded-full transition-all cursor-pointer ${
+              activeSlide === 1
+                ? 'w-5 bg-accent'
+                : 'w-1.5 bg-slate-300 dark:bg-white/20 hover:bg-slate-400'
+            }`}
+          />
         </div>
       </div>
+
+      {/* Compact Upcoming Deposit Strip (only shown when scheduled deposits exist) */}
+      {upcomingSalaries.length > 0 && (
+        <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 overflow-hidden">
+          <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center gap-1.5">
+                <span>Next Deposit</span>
+                <span className="font-mono">
+                  {formatCurrency(upcomingSalaries[0].item.amount)}
+                </span>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/80 dark:bg-slate-900/70 text-[10px] text-slate-700 dark:text-slate-200 border border-emerald-200/70 dark:border-white/10">
+                  <BankLogo
+                    bankIdOrName={
+                      accounts.find((a) => a.name === upcomingSalaries[0].item.accountName)
+                        ?.bankId
+                    }
+                    accountName={upcomingSalaries[0].item.accountName}
+                    size="xs"
+                  />
+                  {upcomingSalaries[0].item.accountName}
+                </span>
+              </div>
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-300/85 mt-0.5 truncate">
+                {upcomingSalaries[0].item.name} ·{' '}
+                {new Intl.DateTimeFormat('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                }).format(upcomingSalaries[0].dueDate)}{' '}
+                (
+                {upcomingSalaries[0].daysUntil === 1
+                  ? 'tomorrow'
+                  : `in ${upcomingSalaries[0].daysUntil}d`}
+                )
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {upcomingSalaries.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllUpcoming((prev) => !prev)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-white/80 dark:bg-slate-900/70 hover:bg-white dark:hover:bg-slate-900 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-500/30 transition cursor-pointer"
+                >
+                  <span>
+                    {showAllUpcoming ? 'Hide' : `+${upcomingSalaries.length - 1} more`}
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${
+                      showAllUpcoming ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onCreditUpcomingSalary(upcomingSalaries[0].item)}
+                className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer"
+              >
+                Credit Early
+              </button>
+            </div>
+          </div>
+
+          {showAllUpcoming && upcomingSalaries.length > 1 && (
+            <div className="border-t border-emerald-200/80 dark:border-emerald-500/20 divide-y divide-emerald-200/60 dark:divide-emerald-500/15 bg-white/55 dark:bg-slate-950/35">
+              {upcomingSalaries.slice(1).map((entry) => (
+                <div
+                  key={entry.item.id}
+                  className="px-3.5 py-2.5 sm:px-4 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <BankLogo
+                      bankIdOrName={
+                        accounts.find((a) => a.name === entry.item.accountName)?.bankId
+                      }
+                      accountName={entry.item.accountName}
+                      size="xs"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
+                        <span className="truncate">{entry.item.name}</span>
+                        <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                          +{formatCurrency(entry.item.amount)}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {entry.item.accountName} ·{' '}
+                        {new Intl.DateTimeFormat('en-US', {
+                          month: 'short',
+                          day: 'numeric',
+                        }).format(entry.dueDate)}{' '}
+                        ({entry.daysUntil === 1 ? 'tomorrow' : `in ${entry.daysUntil}d`})
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onCreditUpcomingSalary(entry.item)}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-100 dark:bg-emerald-500/20 hover:bg-emerald-200 dark:hover:bg-emerald-500/30 text-emerald-800 dark:text-emerald-200 transition cursor-pointer"
+                    >
+                      Credit
+                    </button>
+                    <button
+                      type="button"
+                      title="Delete scheduled deposit"
+                      onClick={() => onDeleteUpcomingSalary(entry.item)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 };

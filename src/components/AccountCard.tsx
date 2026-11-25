@@ -42,7 +42,7 @@ export const AccountCard: React.FC<AccountCardProps> = ({
       ctaText="Adjust Balance"
       onCtaClick={() => onEditBalance(account)}
       imageUrl={bank.logoPath}
-      className="min-h-[220px] group"
+      className="min-h-[192px] sm:min-h-[220px] group"
       titlePrefix={
         <BankLogo bankIdOrName={account.bankId} accountName={account.name} size="sm" />
       }
@@ -55,7 +55,7 @@ export const AccountCard: React.FC<AccountCardProps> = ({
               onDeleteAccount(account);
             }}
             title="Remove Account Card"
-            className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-300 hover:bg-rose-500/15 transition opacity-0 group-hover:opacity-100 cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-300 hover:bg-rose-500/15 transition opacity-80 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>

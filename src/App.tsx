@@ -18,7 +18,7 @@ import {
   PayrollSchedulePayload,
 } from './components/SalaryCalculatorModal';
 import { FloatingTabs, AppTabId } from './components/ui/FloatingTabs';
-import { GlowButton } from './components/ui/GlowButton';
+import { ActionButton } from './components/ui/ActionButton';
 import { CubeLoader } from './components/ui/CubeLoader';
 import { BankLogo } from './components/BankLogo';
 import { LoginPage } from './components/LoginPage';
@@ -1541,8 +1541,8 @@ export function App() {
         }}
       />
 
-      {/* Main Content with bottom breathing room for floating tab dock */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-7 pb-28 space-y-8">
+      {/* Main Content with bottom breathing room for floating tab dock + PWA safe area */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-[calc(6.5rem+env(safe-area-inset-bottom))] space-y-6 sm:space-y-8">
         {schemaNotice && (
           <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
             <span>{schemaNotice}</span>
@@ -1574,7 +1574,7 @@ export function App() {
 
         {/* TAB 1: Overview (Total Balance, Accounts, Spending by Category, Outflow per Account) */}
         {activeTab === 'overview' && (
-          <div className="space-y-8 animate-in fade-in duration-200">
+          <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-200">
             <TotalNetWorth
               totalBalance={totalBalance}
               accounts={sortedAccounts}
@@ -1587,41 +1587,48 @@ export function App() {
               onDeleteUpcomingSalary={handleDeleteRecurring}
             />
 
-            {/* Account Cards: Cash first, then Top 3 Largest Balances (Max 4 cards) */}
-            <section className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                    Accounts ({visibleAccounts.length} of {sortedAccounts.length})
+            {/* Account Cards: Horizontal swipe carousel on mobile, 2/4-col grid on desktop */}
+            <section className="space-y-3 sm:space-y-4">
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <h2 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Accounts ({visibleAccounts.length}
+                    {sortedAccounts.length > visibleAccounts.length
+                      ? ` of ${sortedAccounts.length}`
+                      : ''}
+                    )
                   </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     Cash first, followed by highest balances
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex items-center gap-2 shrink-0">
                   {overflowAccounts.length > 0 && (
                     <div className="relative" ref={overflowDropdownRef}>
                       <button
                         type="button"
                         onClick={() => setIsOverflowOpen((prev) => !prev)}
-                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-white/15 transition cursor-pointer shadow-sm"
+                        className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-white/15 transition cursor-pointer shadow-sm"
                       >
                         <span>
-                          Other Accounts (+{overflowAccounts.length}) ·{' '}
-                          <span className="font-mono text-accent">
-                            {formatCurrency(overflowTotalBalance)}
+                          <span className="sm:hidden">+{overflowAccounts.length} More</span>
+                          <span className="hidden sm:inline">
+                            Other Accounts (+{overflowAccounts.length}) ·{' '}
+                            <span className="font-mono text-accent">
+                              {formatCurrency(overflowTotalBalance)}
+                            </span>
                           </span>
                         </span>
                         <ChevronDown
-                          className={`w-4 h-4 text-slate-400 transition-transform ${
+                          className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
                             isOverflowOpen ? 'rotate-180' : ''
                           }`}
                         />
                       </button>
 
                       {isOverflowOpen && (
-                        <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-900/95 backdrop-blur-xl shadow-2xl z-30 overflow-hidden animate-in fade-in duration-150">
+                        <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] max-w-sm sm:w-96 rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-900/95 backdrop-blur-xl shadow-2xl z-30 overflow-hidden animate-in fade-in duration-150">
                           <div className="px-4 py-3 border-b border-slate-100 dark:border-white/10 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between">
                             <div>
                               <div className="text-xs font-bold text-slate-900 dark:text-white">
@@ -1699,32 +1706,37 @@ export function App() {
                     </div>
                   )}
 
-                  <GlowButton
+                  <ActionButton
                     size="sm"
+                    icon="card"
                     label="Add Card"
-                    activeLabel="Opening..."
+                    mobileLabel="Add"
                     onClick={() => setIsAddAccountOpen(true)}
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              <div className="flex overflow-x-auto snap-x snap-mandatory gap-3.5 -mx-4 px-4 pb-2 no-scrollbar sm:mx-0 sm:px-0 sm:pb-0 sm:overflow-visible sm:grid sm:grid-cols-2 lg:grid-cols-4 sm:gap-5">
                 {visibleAccounts.map((acc) => (
-                  <AccountCard
+                  <div
                     key={acc.id}
-                    account={acc}
-                    monthlyExpense={accountExpenses[acc.name] || 0}
-                    upcomingBillsCount={accountBillsCount[acc.name] || 0}
-                    onEditBalance={(a) => setEditingAccount(a)}
-                    onDeleteAccount={handleDeleteAccount}
-                  />
+                    className="w-[82vw] max-w-[300px] shrink-0 snap-center sm:w-auto sm:max-w-none"
+                  >
+                    <AccountCard
+                      account={acc}
+                      monthlyExpense={accountExpenses[acc.name] || 0}
+                      upcomingBillsCount={accountBillsCount[acc.name] || 0}
+                      onEditBalance={(a) => setEditingAccount(a)}
+                      onDeleteAccount={handleDeleteAccount}
+                    />
+                  </div>
                 ))}
 
                 {visibleAccounts.length < 4 && (
                   <button
                     type="button"
                     onClick={() => setIsAddAccountOpen(true)}
-                    className="min-h-[220px] p-6 rounded-2xl border-2 border-dashed border-slate-300 dark:border-white/15 hover:border-accent bg-white/60 dark:bg-slate-900/40 hover:bg-accent/[0.05] flex flex-col items-center justify-center gap-2.5 text-slate-500 dark:text-slate-400 hover:text-accent transition-all group cursor-pointer"
+                    className="w-[82vw] max-w-[300px] shrink-0 snap-center sm:w-auto sm:max-w-none min-h-[192px] sm:min-h-[220px] p-6 rounded-2xl border-2 border-dashed border-slate-300 dark:border-white/15 hover:border-accent bg-white/60 dark:bg-slate-900/40 hover:bg-accent/[0.05] flex flex-col items-center justify-center gap-2.5 text-slate-500 dark:text-slate-400 hover:text-accent transition-all group cursor-pointer"
                   >
                     <Plus className="w-6 h-6" />
                     <div className="text-center">

@@ -8,11 +8,12 @@
   --accent-rgb: 16 185 129;
   --accent-hover-rgb: 5 150 105;
   --accent-fg-rgb: 255 255 255;
-  --accent-hue: 160deg;
-  --accent-sat: 90%;
-  --accent-glow-l: 64%;
-  --uiv-btn-bg: #064e3b;
-  --uiv-btn-border: rgba(52, 211, 153, 0.35);
+  --uiv-act-bg: #059669;
+  --uiv-act-hover-bg: #047857;
+  --uiv-act-border: rgba(4, 120, 87, 0.25);
+  --uiv-act-text: #ffffff;
+  --uiv-act-icon: rgba(255, 255, 255, 0.78);
+  --uiv-act-icon-hover: #ffffff;
   --uiv-tab-bg: rgba(5, 150, 105, 0.9);
   --uiv-tab-border: rgba(255, 255, 255, 0.38);
   --uiv-tab-shadow: 0 12px 32px -4px rgba(5, 150, 105, 0.38), 0 4px 12px rgba(15, 23, 42, 0.14);
@@ -34,11 +35,12 @@
   --accent-rgb: 16 185 129;
   --accent-hover-rgb: 52 211 153;
   --accent-fg-rgb: 2 6 23;
-  --accent-hue: 160deg;
-  --accent-sat: 95%;
-  --accent-glow-l: 68%;
-  --uiv-btn-bg: #071b15;
-  --uiv-btn-border: rgba(52, 211, 153, 0.28);
+  --uiv-act-bg: #065f46;
+  --uiv-act-hover-bg: #059669;
+  --uiv-act-border: rgba(52, 211, 153, 0.34);
+  --uiv-act-text: #ffffff;
+  --uiv-act-icon: rgba(209, 250, 229, 0.82);
+  --uiv-act-icon-hover: #ffffff;
   --uiv-tab-bg: rgba(16, 185, 129, 0.34);
   --uiv-tab-border: rgba(52, 211, 153, 0.35);
   --uiv-tab-shadow: 0 12px 34px rgba(0, 0, 0, 0.48), 0 0 24px rgba(16, 185, 129, 0.16);
@@ -60,11 +62,12 @@
   --accent-rgb: 14 165 233;
   --accent-hover-rgb: 2 132 199;
   --accent-fg-rgb: 255 255 255;
-  --accent-hue: 199deg;
-  --accent-sat: 95%;
-  --accent-glow-l: 66%;
-  --uiv-btn-bg: #0c4a6e;
-  --uiv-btn-border: rgba(56, 189, 248, 0.38);
+  --uiv-act-bg: #0284c7;
+  --uiv-act-hover-bg: #0369a1;
+  --uiv-act-border: rgba(3, 105, 161, 0.25);
+  --uiv-act-text: #ffffff;
+  --uiv-act-icon: rgba(255, 255, 255, 0.78);
+  --uiv-act-icon-hover: #ffffff;
   --uiv-tab-bg: rgba(2, 132, 199, 0.9);
   --uiv-tab-border: rgba(255, 255, 255, 0.38);
   --uiv-tab-shadow: 0 12px 32px -4px rgba(2, 132, 199, 0.38), 0 4px 12px rgba(15, 23, 42, 0.14);
@@ -75,11 +78,12 @@
   --accent-rgb: 56 189 248;
   --accent-hover-rgb: 125 211 252;
   --accent-fg-rgb: 2 6 23;
-  --accent-hue: 199deg;
-  --accent-sat: 100%;
-  --accent-glow-l: 70%;
-  --uiv-btn-bg: #071926;
-  --uiv-btn-border: rgba(56, 189, 248, 0.3);
+  --uiv-act-bg: #075985;
+  --uiv-act-hover-bg: #0284c7;
+  --uiv-act-border: rgba(56, 189, 248, 0.35);
+  --uiv-act-text: #ffffff;
+  --uiv-act-icon: rgba(224, 242, 254, 0.82);
+  --uiv-act-icon-hover: #ffffff;
   --uiv-tab-bg: rgba(14, 165, 233, 0.34);
   --uiv-tab-border: rgba(56, 189, 248, 0.35);
   --uiv-tab-shadow: 0 12px 34px rgba(0, 0, 0, 0.48), 0 0 24px rgba(14, 165, 233, 0.18);
@@ -92,11 +96,12 @@
   --accent-rgb: 124 58 237;
   --accent-hover-rgb: 109 40 217;
   --accent-fg-rgb: 255 255 255;
-  --accent-hue: 263deg;
-  --accent-sat: 92%;
-  --accent-glow-l: 70%;
-  --uiv-btn-bg: #3b0764;
-  --uiv-btn-border: rgba(167, 139, 250, 0.38);
+  --uiv-act-bg: #7c3aed;
+  --uiv-act-hover-bg: #6d28d9;
+  --uiv-act-border: rgba(109, 40, 217, 0.25);
+  --uiv-act-text: #ffffff;
+  --uiv-act-icon: rgba(255, 255, 255, 0.8);
+  --uiv-act-icon-hover: #ffffff;
   --uiv-tab-bg: rgba(109, 40, 217, 0.9);
   --uiv-tab-border: rgba(255, 255, 255, 0.38);
   --uiv-tab-shadow: 0 12px 32px -4px rgba(109, 40, 217, 0.38), 0 4px 12px rgba(15, 23, 42, 0.14);
@@ -107,11 +112,12 @@
   --accent-rgb: 167 139 250;
   --accent-hover-rgb: 196 181 253;
   --accent-fg-rgb: 15 23 42;
-  --accent-hue: 263deg;
-  --accent-sat: 96%;
-  --accent-glow-l: 74%;
-  --uiv-btn-bg: #160c29;
-  --uiv-btn-border: rgba(167, 139, 250, 0.3);
+  --uiv-act-bg: #5b21b6;
+  --uiv-act-hover-bg: #7c3aed;
+  --uiv-act-border: rgba(167, 139, 250, 0.38);
+  --uiv-act-text: #ffffff;
+  --uiv-act-icon: rgba(237, 233, 254, 0.84);
+  --uiv-act-icon-hover: #ffffff;
   --uiv-tab-bg: rgba(124, 58, 237, 0.36);
   --uiv-tab-border: rgba(167, 139, 250, 0.36);
   --uiv-tab-shadow: 0 12px 34px rgba(0, 0, 0, 0.48), 0 0 24px rgba(124, 58, 237, 0.2);
@@ -124,11 +130,12 @@
   --accent-rgb: 234 88 12;
   --accent-hover-rgb: 194 65 12;
   --accent-fg-rgb: 255 255 255;
-  --accent-hue: 24deg;
-  --accent-sat: 95%;
-  --accent-glow-l: 65%;
-  --uiv-btn-bg: #7c2d12;
-  --uiv-btn-border: rgba(251, 146, 60, 0.4);
+  --uiv-act-bg: #ea580c;
+  --uiv-act-hover-bg: #c2410c;
+  --uiv-act-border: rgba(194, 65, 12, 0.25);
+  --uiv-act-text: #ffffff;
+  --uiv-act-icon: rgba(255, 255, 255, 0.8);
+  --uiv-act-icon-hover: #ffffff;
   --uiv-tab-bg: rgba(217, 78, 12, 0.92);
   --uiv-tab-border: rgba(255, 255, 255, 0.38);
   --uiv-tab-shadow: 0 12px 32px -4px rgba(234, 88, 12, 0.38), 0 4px 12px rgba(15, 23, 42, 0.14);
@@ -139,11 +146,12 @@
   --accent-rgb: 251 146 60;
   --accent-hover-rgb: 253 186 116;
   --accent-fg-rgb: 2 6 23;
-  --accent-hue: 26deg;
-  --accent-sat: 98%;
-  --accent-glow-l: 68%;
-  --uiv-btn-bg: #211007;
-  --uiv-btn-border: rgba(251, 146, 60, 0.32);
+  --uiv-act-bg: #9a3412;
+  --uiv-act-hover-bg: #c2410c;
+  --uiv-act-border: rgba(251, 146, 60, 0.4);
+  --uiv-act-text: #ffffff;
+  --uiv-act-icon: rgba(255, 237, 213, 0.84);
+  --uiv-act-icon-hover: #ffffff;
   --uiv-tab-bg: rgba(234, 88, 12, 0.35);
   --uiv-tab-border: rgba(251, 146, 60, 0.36);
   --uiv-tab-shadow: 0 12px 34px rgba(0, 0, 0, 0.48), 0 0 24px rgba(234, 88, 12, 0.18);
@@ -156,11 +164,12 @@
   --accent-rgb: 225 29 72;
   --accent-hover-rgb: 190 18 60;
   --accent-fg-rgb: 255 255 255;
-  --accent-hue: 347deg;
-  --accent-sat: 92%;
-  --accent-glow-l: 68%;
-  --uiv-btn-bg: #881337;
-  --uiv-btn-border: rgba(251, 113, 133, 0.4);
+  --uiv-act-bg: #e11d48;
+  --uiv-act-hover-bg: #be123c;
+  --uiv-act-border: rgba(190, 18, 60, 0.25);
+  --uiv-act-text: #ffffff;
+  --uiv-act-icon: rgba(255, 255, 255, 0.8);
+  --uiv-act-icon-hover: #ffffff;
   --uiv-tab-bg: rgba(205, 24, 66, 0.92);
   --uiv-tab-border: rgba(255, 255, 255, 0.38);
   --uiv-tab-shadow: 0 12px 32px -4px rgba(225, 29, 72, 0.38), 0 4px 12px rgba(15, 23, 42, 0.14);
@@ -171,11 +180,12 @@
   --accent-rgb: 251 113 133;
   --accent-hover-rgb: 253 164 175;
   --accent-fg-rgb: 15 23 42;
-  --accent-hue: 350deg;
-  --accent-sat: 96%;
-  --accent-glow-l: 72%;
-  --uiv-btn-bg: #240912;
-  --uiv-btn-border: rgba(251, 113, 133, 0.32);
+  --uiv-act-bg: #9f1239;
+  --uiv-act-hover-bg: #be123c;
+  --uiv-act-border: rgba(251, 113, 133, 0.4);
+  --uiv-act-text: #ffffff;
+  --uiv-act-icon: rgba(255, 228, 230, 0.84);
+  --uiv-act-icon-hover: #ffffff;
   --uiv-tab-bg: rgba(225, 29, 72, 0.35);
   --uiv-tab-border: rgba(251, 113, 133, 0.36);
   --uiv-tab-shadow: 0 12px 34px rgba(0, 0, 0, 0.48), 0 0 24px rgba(225, 29, 72, 0.18);
@@ -188,11 +198,12 @@
   --accent-rgb: 15 23 42;
   --accent-hover-rgb: 30 41 59;
   --accent-fg-rgb: 255 255 255;
-  --accent-hue: 215deg;
-  --accent-sat: 14%;
-  --accent-glow-l: 84%;
-  --uiv-btn-bg: #0f172a;
-  --uiv-btn-border: rgba(148, 163, 184, 0.32);
+  --uiv-act-bg: #212121;
+  --uiv-act-hover-bg: #000000;
+  --uiv-act-border: rgba(15, 23, 42, 0.2);
+  --uiv-act-text: #ffffff;
+  --uiv-act-icon: rgb(175, 173, 173);
+  --uiv-act-icon-hover: #ffffff;
   --uiv-tab-bg: rgba(15, 23, 42, 0.9);
   --uiv-tab-border: rgba(255, 255, 255, 0.24);
   --uiv-tab-shadow: 0 12px 32px -4px rgba(15, 23, 42, 0.32), 0 4px 12px rgba(15, 23, 42, 0.14);
@@ -203,11 +214,12 @@
   --accent-rgb: 241 245 249;
   --accent-hover-rgb: 226 232 240;
   --accent-fg-rgb: 2 6 23;
-  --accent-hue: 215deg;
-  --accent-sat: 12%;
-  --accent-glow-l: 88%;
-  --uiv-btn-bg: #111318;
-  --uiv-btn-border: rgba(226, 232, 240, 0.24);
+  --uiv-act-bg: #212121;
+  --uiv-act-hover-bg: #000000;
+  --uiv-act-border: rgba(241, 245, 249, 0.22);
+  --uiv-act-text: #ffffff;
+  --uiv-act-icon: rgb(165, 163, 163);
+  --uiv-act-icon-hover: #ffffff;
   --uiv-tab-bg: rgba(30, 41, 59, 0.78);
   --uiv-tab-border: rgba(241, 245, 249, 0.24);
   --uiv-tab-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
@@ -215,13 +227,19 @@
   --uiv-tab-active-color: #0f172a;
 }
 
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh;
   background-color: var(--bg-page);
   color: #0f172a;
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   overflow-x: hidden;
+  overscroll-behavior-y: contain;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
@@ -244,6 +262,15 @@ body {
   background: var(--bg-surface-hover);
   border-color: var(--border-glass-hover);
   transform: translateY(-2px);
+}
+
+/* Hide scrollbars cleanly for horizontal swipe trays */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Custom scrollbars */
