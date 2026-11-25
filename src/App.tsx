@@ -8,12 +8,14 @@ import { AddTransactionModal } from './components/AddTransactionModal';
 import { EditBalanceModal } from './components/EditBalanceModal';
 import { TelegramConnectModal } from './components/TelegramConnectModal';
 import { LoginPage } from './components/LoginPage';
+import { SignUpPage } from './components/SignUpPage';
 import { Account, Transaction, UserProfile, AccountName, TransactionIntent } from './types';
 import { supabase, isSupabaseConfigured, signOut, signInWithGoogle } from './lib/supabase';
 import { Shield, CheckCircle2 } from 'lucide-react';
 
 export function App() {
   const [isLoadingAuth, setIsLoadingAuth] = useState(true);
+  const [authView, setAuthView] = useState<'login' | 'signup'>('login');
   const [user, setUser] = useState<UserProfile | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -32,7 +34,10 @@ export function App() {
 
   // Listen to Supabase Auth State changes & sync database if configured
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
+    if (!isSupabaseConfigured || !supabase) {
+      setIsLoadingAuth(false);
+      return;
+    }
     const client = supabase;
 
     const loadUserData = async (userId: string, userMeta: any, email: string) => {
@@ -124,10 +129,12 @@ export function App() {
       }
     });
 
-    const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
       if (session?.user) {
         loadUserData(session.user.id, session.user.user_metadata, session.user.email || '');
-        showToast('Signed in via Google successfully!');
+        if (event === 'SIGNED_IN') {
+          showToast('Signed in successfully!');
+        }
       } else {
         setUser(null);
         setAccounts([]);
@@ -345,7 +352,15 @@ export function App() {
   }
 
   if (!user) {
-    return <LoginPage onLogin={signInWithGoogle} />;
+    if (authView === 'signup') {
+      return <SignUpPage onSwitchToLogin={() => setAuthView('login')} />;
+    }
+    return (
+      <LoginPage
+        onLogin={signInWithGoogle}
+        onSwitchToSignUp={() => setAuthView('signup')}
+      />
+    );
   }
 
   return (
@@ -417,7 +432,7 @@ export function App() {
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Shield className="w-4 h-4 text-emerald-400" />
-            <span>Solely Google Authenticated • Activepieces & Telegram Enabled</span>
+            <span>Supabase Auth &amp; RLS Protected • Activepieces &amp; Telegram Enabled</span>
           </div>
           <div>FinTrack Philippines © 2026</div>
         </div>

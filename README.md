@@ -53,10 +53,11 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
      VITE_SUPABASE_ANON_KEY=your-anon-key
      VITE_TELEGRAM_BOT_USERNAME=your_bot_username
      ```
-3. Run the SQL schema from the project setup in your Supabase **SQL Editor**.
+3. Run the SQL schema in [`supabase/schema.sql`](supabase/schema.sql) inside your Supabase **SQL Editor** to create the `profiles`, `accounts`, and `transactions` tables, strict **Row Level Security (RLS)** policies, and automatic account provisioning on sign-up.
 4. In **Authentication** -> **Providers**:
-   * Turn **OFF** Email provider.
-   * Turn **ON** Google provider with your Google Cloud OAuth credentials.
+   * Turn **ON** **Email** provider (enable **Confirm email** for added security).
+   * Optionally turn **ON** **Google** provider with your Google Cloud OAuth credentials.
+5. Passwords and credentials are **never** stored in public tables or client storage—Supabase Auth hashes and isolates them inside `auth.users` using bcrypt and PKCE JWT sessions.
 
 ---
 
