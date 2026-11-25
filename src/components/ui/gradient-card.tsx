@@ -6,24 +6,24 @@ import { ArrowRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const cardVariants = cva(
-  'relative flex flex-col justify-between h-full w-full overflow-hidden rounded-2xl p-6 border shadow-lg transition-shadow duration-300 hover:shadow-2xl backdrop-blur-md',
+  'relative flex flex-col justify-between h-full w-full overflow-hidden rounded-2xl p-6 border shadow-sm transition-shadow duration-300 hover:shadow-xl',
   {
     variants: {
       gradient: {
         orange:
-          'bg-gradient-to-br from-orange-500/25 via-amber-500/15 to-slate-900/95 border-orange-400/35 hover:border-orange-300/60',
+          'bg-gradient-to-br from-orange-100 to-amber-200/60 border-orange-200/80 dark:from-orange-500/25 dark:via-amber-500/15 dark:to-slate-900/95 dark:border-orange-400/35',
         gray:
-          'bg-gradient-to-br from-slate-500/25 via-slate-700/20 to-slate-900/95 border-slate-400/30 hover:border-slate-300/55',
+          'bg-gradient-to-br from-slate-100 to-slate-200/70 border-slate-200 dark:from-slate-500/25 dark:via-slate-700/20 dark:to-slate-900/95 dark:border-slate-400/30',
         purple:
-          'bg-gradient-to-br from-purple-500/25 via-indigo-500/15 to-slate-900/95 border-purple-400/35 hover:border-purple-300/60',
+          'bg-gradient-to-br from-purple-100 to-indigo-200/60 border-purple-200/80 dark:from-purple-500/25 dark:via-indigo-500/15 dark:to-slate-900/95 dark:border-purple-400/35',
         green:
-          'bg-gradient-to-br from-emerald-500/25 via-teal-500/15 to-slate-900/95 border-emerald-400/35 hover:border-emerald-300/60',
+          'bg-gradient-to-br from-emerald-100 to-teal-200/60 border-emerald-200/80 dark:from-emerald-500/25 dark:via-teal-500/15 dark:to-slate-900/95 dark:border-emerald-400/35',
         blue:
-          'bg-gradient-to-br from-blue-500/25 via-sky-500/15 to-slate-900/95 border-blue-400/35 hover:border-blue-300/60',
+          'bg-gradient-to-br from-blue-100 to-sky-200/60 border-blue-200/80 dark:from-blue-500/25 dark:via-sky-500/15 dark:to-slate-900/95 dark:border-blue-400/35',
         cyan:
-          'bg-gradient-to-br from-cyan-500/25 via-teal-500/15 to-slate-900/95 border-cyan-400/35 hover:border-cyan-300/60',
+          'bg-gradient-to-br from-cyan-100 to-teal-200/60 border-cyan-200/80 dark:from-cyan-500/25 dark:via-teal-500/15 dark:to-slate-900/95 dark:border-cyan-400/35',
         red:
-          'bg-gradient-to-br from-rose-500/25 via-red-500/15 to-slate-900/95 border-rose-400/35 hover:border-rose-300/60',
+          'bg-gradient-to-br from-rose-100 to-red-200/60 border-rose-200/80 dark:from-rose-500/25 dark:via-red-500/15 dark:to-slate-900/95 dark:border-rose-400/35',
       },
     },
     defaultVariants: {
@@ -93,28 +93,22 @@ const GradientCard = React.forwardRef<HTMLDivElement, GradientCardProps>(
         ref={ref}
       >
         <div className={cn(cardVariants({ gradient }), className)} {...props}>
-          {/* Decorative animated corner graphic (bank logo / emblem) */}
+          {/* Decorative animated corner graphic (official bank logo) */}
           {imageUrl && (
             <motion.img
               src={imageUrl}
-              alt={`${title} emblem`}
+              alt={`${title} logo`}
               variants={imageAnimation}
               transition={{ type: 'spring', stiffness: 400, damping: 15 }}
-              className="absolute -right-5 -bottom-5 w-28 h-28 rounded-3xl object-cover opacity-25 pointer-events-none select-none shadow-2xl"
+              className="absolute -right-5 -bottom-5 w-28 h-28 rounded-3xl object-cover opacity-35 dark:opacity-25 pointer-events-none select-none shadow-xl"
             />
           )}
-
-          {/* Ambient glow matching badgeColor */}
-          <div
-            className="absolute -top-14 -right-14 w-36 h-36 rounded-full blur-3xl opacity-20 pointer-events-none"
-            style={{ backgroundColor: badgeColor }}
-          />
 
           {/* Card Content */}
           <div className="relative z-10 flex flex-col h-full">
             {/* Top row: Badge pill + optional action slot */}
             <div className="mb-4 flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-2 rounded-full bg-slate-950/55 border border-white/10 px-3 py-1 text-xs font-semibold text-slate-200 backdrop-blur-sm w-fit max-w-[78%]">
+              <div className="inline-flex items-center gap-2 rounded-full bg-white/75 dark:bg-slate-950/55 border border-black/5 dark:border-white/10 px-3 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 backdrop-blur-sm w-fit max-w-[80%]">
                 <span
                   className="h-2 w-2 rounded-full shrink-0"
                   style={{ backgroundColor: badgeColor }}
@@ -128,14 +122,14 @@ const GradientCard = React.forwardRef<HTMLDivElement, GradientCardProps>(
             <div className="flex-grow">
               <div className="flex items-center gap-2.5 mb-2">
                 {titlePrefix}
-                <h3 className="text-xl font-extrabold text-white tracking-tight truncate">
+                <h3 className="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight truncate">
                   {title}
                 </h3>
               </div>
 
               {highlightValue && <div className="my-2">{highlightValue}</div>}
 
-              <p className="text-xs text-slate-300/80 max-w-xs leading-relaxed">
+              <p className="text-xs text-slate-600 dark:text-slate-300/85 max-w-xs leading-relaxed">
                 {description}
               </p>
 
@@ -147,7 +141,7 @@ const GradientCard = React.forwardRef<HTMLDivElement, GradientCardProps>(
               <button
                 type="button"
                 onClick={onCtaClick}
-                className="group/cta mt-5 inline-flex items-center gap-1.5 text-xs font-bold text-white/95 hover:text-white w-fit cursor-pointer"
+                className="group/cta mt-5 inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white/95 hover:text-slate-950 dark:hover:text-white w-fit cursor-pointer"
               >
                 <span>{ctaText}</span>
                 <ArrowRight className="h-3.5 w-3.5 transition-transform duration-300 group-hover/cta:translate-x-1" />
@@ -155,7 +149,7 @@ const GradientCard = React.forwardRef<HTMLDivElement, GradientCardProps>(
             ) : (
               <a
                 href={ctaHref || '#'}
-                className="group/cta mt-5 inline-flex items-center gap-1.5 text-xs font-bold text-white/95 hover:text-white w-fit"
+                className="group/cta mt-5 inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white/95 hover:text-slate-950 dark:hover:text-white w-fit"
               >
                 <span>{ctaText}</span>
                 <ArrowRight className="h-3.5 w-3.5 transition-transform duration-300 group-hover/cta:translate-x-1" />

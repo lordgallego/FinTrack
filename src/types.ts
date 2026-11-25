@@ -1,3 +1,5 @@
+import type { ThemeMode, ThemePalette } from './lib/themes';
+
 export type AccountName = string;
 
 export type TransactionIntent = 'expense' | 'income' | 'edit_balance';
@@ -75,9 +77,11 @@ export interface UserProfile {
   id: string;
   email: string;
   fullName: string;
-  avatarUrl?: string;
+  avatarUrl?: string | null;
   telegramChatId?: number | null;
   telegramUsername?: string | null;
+  themeMode?: ThemeMode;
+  themePalette?: ThemePalette;
 }
 
 export type CategoryColorMap = Record<string, { bg: string; text: string; border: string }>;

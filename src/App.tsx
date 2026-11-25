@@ -11,6 +11,7 @@ import { AddAccountModal } from './components/AddAccountModal';
 import { RecurringBillsSection } from './components/RecurringBillsSection';
 import { AddRecurringModal } from './components/AddRecurringModal';
 import { DueConfirmationModal } from './components/DueConfirmationModal';
+import { ProfileModal } from './components/ProfileModal';
 import { BankLogo } from './components/BankLogo';
 import { LoginPage } from './components/LoginPage';
 import { SignUpPage } from './components/SignUpPage';
@@ -28,13 +29,21 @@ import { supabase, isSupabaseConfigured, signOut, signInWithGoogle } from './lib
 import { resolveBankOption, DEFAULT_BANK_IDS, PH_BANKS } from './lib/phBanks';
 import { formatCurrency } from './lib/formatters';
 import {
+  ThemeMode,
+  ThemePalette,
+  THEME_PALETTES,
+  applyThemeToDocument,
+  getStoredThemeMode,
+  getStoredThemePalette,
+  isSafeAvatarUrl,
+} from './lib/themes';
+import {
   getAllPendingOccurrences,
   getCycleDisplayStatus,
   startOfLocalDay,
   toCycleKey,
 } from './lib/recurringEngine';
 import {
-  Shield,
   CheckCircle2,
   Plus,
   CreditCard,
@@ -62,20 +71,24 @@ function isMissingSchemaError(err: any): boolean {
 }
 
 function mapDbAccount(a: any): Account {
-  const bank = resolveBankOption(a.bank_id || a.name);
+  // Always pass both bank_id and account name so legacy rows with bank_id='custom' resolve their real PH bank logo!
+  const bank = resolveBankOption(a.bank_id, a.name);
   const isDefault =
     typeof a.is_default === 'boolean'
       ? a.is_default
       : DEFAULT_BANK_IDS.includes(bank.id as (typeof DEFAULT_BANK_IDS)[number]);
 
+  const resolvedAccountType =
+    !a.account_type || a.account_type === 'Bank' ? bank.category : a.account_type;
+
   return {
     id: a.id,
     name: a.name,
-    bankId: a.bank_id || bank.id,
-    accountType: a.account_type || bank.category,
+    bankId: bank.id,
+    accountType: resolvedAccountType,
     balance: parseFloat(a.balance) || 0,
     currency: a.currency || 'PHP',
-    color: a.color || bank.color,
+    color: bank.id !== 'custom' ? bank.color : a.color || bank.color,
     icon: bank.id,
     last4: a.last4 || null,
     isDefault,
@@ -119,7 +132,12 @@ export function App() {
   const [schemaNotice, setSchemaNotice] = useState<string | null>(null);
   const [isOverflowOpen, setIsOverflowOpen] = useState(false);
 
+  // Theme states (Light/Dark + 6 Color Palettes)
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => getStoredThemeMode());
+  const [themePalette, setThemePalette] = useState<ThemePalette>(() => getStoredThemePalette());
+
   // Modal states
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [addModalPreset, setAddModalPreset] = useState<{
     intent: TransactionIntent;
@@ -145,6 +163,23 @@ export function App() {
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  // Apply light/dark class & theme palette immediately
+  useEffect(() => {
+    applyThemeToDocument(themeMode, themePalette);
+  }, [themeMode, themePalette]);
+
+  // Quick toggle light/dark mode and persist to Supabase profile if signed in
+  const handleToggleThemeMode = async () => {
+    const nextMode: ThemeMode = themeMode === 'dark' ? 'light' : 'dark';
+    setThemeMode(nextMode);
+    if (user && isSupabaseConfigured && supabase) {
+      await supabase
+        .from('profiles')
+        .update({ theme_mode: nextMode })
+        .eq('id', user.id);
+    }
   };
 
   // Close overflow accounts dropdown when clicking outside
@@ -206,22 +241,19 @@ export function App() {
           .from('accounts')
           .upsert(fullRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
 
-        if (upsertErr) {
-          console.warn('Default accounts full upsert error:', upsertErr);
-          if (isMissingSchemaError(upsertErr)) {
-            setSchemaNotice(
-              `Supabase schema cache needs refresh (${upsertErr.code || 'schema'}). Run supabase/schema.sql in SQL Editor, then click Retry Sync.`
-            );
-            const basicRows = defaultDefs.map((b) => ({
-              user_id: userId,
-              name: b.name,
-              balance: 0,
-              currency: 'PHP',
-            }));
-            await client
-              .from('accounts')
-              .upsert(basicRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
-          }
+        if (upsertErr && isMissingSchemaError(upsertErr)) {
+          setSchemaNotice(
+            'Run supabase/schema.sql in your Supabase SQL Editor, then click Retry Sync.'
+          );
+          const basicRows = defaultDefs.map((b) => ({
+            user_id: userId,
+            name: b.name,
+            balance: 0,
+            currency: 'PHP',
+          }));
+          await client
+            .from('accounts')
+            .upsert(basicRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
         }
 
         const { data: fetched } = await client
@@ -251,19 +283,34 @@ export function App() {
       try {
         setSchemaNotice(null);
 
-        // 1. Fetch Profile
+        // 1. Fetch Profile (including saved avatar & theme preferences)
         const { data: profile } = await client
           .from('profiles')
           .select('*')
           .eq('id', userId)
           .maybeSingle();
 
+        const rawAvatar = profile?.avatar_url || userMeta?.avatar_url || null;
+        const safeAvatar = isSafeAvatarUrl(rawAvatar) ? rawAvatar : null;
+
+        if (profile?.theme_mode === 'light' || profile?.theme_mode === 'dark') {
+          setThemeMode(profile.theme_mode);
+        }
+        if (
+          profile?.theme_palette &&
+          THEME_PALETTES.some((p) => p.id === profile.theme_palette)
+        ) {
+          setThemePalette(profile.theme_palette as ThemePalette);
+        }
+
         setUser({
           id: userId,
           email: email || '',
           fullName: profile?.full_name || userMeta?.full_name || email?.split('@')[0] || 'User',
-          avatarUrl: profile?.avatar_url || userMeta?.avatar_url,
+          avatarUrl: safeAvatar,
           telegramChatId: profile?.telegram_chat_id || null,
+          themeMode: profile?.theme_mode || themeMode,
+          themePalette: profile?.theme_palette || themePalette,
         });
 
         // 2. Fetch Accounts (and seed Cash, Landbank, GCash, MariBank if empty)
@@ -310,10 +357,9 @@ export function App() {
           .order('due_day', { ascending: true });
 
         if (recurringErr) {
-          console.warn('recurring_items fetch error:', recurringErr);
           if (isMissingSchemaError(recurringErr)) {
             setSchemaNotice(
-              `Supabase hasn't loaded recurring_items yet (${recurringErr.code || 'schema cache'}). Run the latest supabase/schema.sql (includes NOTIFY pgrst, 'reload schema') and click Retry Sync.`
+              'Run supabase/schema.sql in your Supabase SQL Editor, then click Retry Sync.'
             );
           }
           setRecurringItems(loadLocalRecurringFallback(userId));
@@ -321,7 +367,7 @@ export function App() {
           setRecurringItems(dbRecurring.map(mapDbRecurring));
         }
       } catch (err) {
-        console.error('Error fetching Supabase user data:', err);
+        console.error('Error fetching user data:', err);
       } finally {
         setIsLoadingAuth(false);
         loadingUserRef.current = null;
@@ -330,7 +376,7 @@ export function App() {
     []
   );
 
-  // Listen to Supabase Auth State changes & sync database
+  // Listen to Supabase Auth State changes
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
       setIsLoadingAuth(false);
@@ -353,11 +399,11 @@ export function App() {
     const {
       data: { subscription },
     } = client.auth.onAuthStateChange((event, session) => {
-      if (event === 'INITIAL_SESSION') return; // Handled by getSession above to prevent race condition
+      if (event === 'INITIAL_SESSION') return;
       if (session?.user) {
         loadUserData(session.user.id, session.user.user_metadata, session.user.email || '', true);
         if (event === 'SIGNED_IN') {
-          showToast('Signed in successfully!');
+          showToast('Signed in.');
         }
       } else {
         setUser(null);
@@ -368,66 +414,83 @@ export function App() {
       }
     });
 
-    // Realtime subscription for incoming Telegram expenses from Activepieces
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [loadUserData]);
+
+  // User-scoped Realtime subscription (strictly filtered to current authenticated user.id!)
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !user?.id) return;
+    const client = supabase;
+    const uid = user.id;
+
     const channel = client
-      .channel('schema-db-changes')
+      .channel(`user-sync-${uid}`)
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'transactions' },
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'transactions',
+          filter: `user_id=eq.${uid}`,
+        },
         (payload: any) => {
           const newRow = payload.new;
-          if (newRow) {
-            setTransactions((prev) => {
-              if (prev.some((t) => t.id === newRow.id)) return prev;
-              return [
-                {
-                  id: newRow.id,
-                  userId: newRow.user_id,
-                  accountName: newRow.account_name,
-                  amount: parseFloat(newRow.amount) || 0,
-                  intent: newRow.intent,
-                  category: newRow.category || 'General',
-                  notes: newRow.notes || '',
-                  rawMessage: newRow.raw_message,
-                  createdAt: newRow.created_at,
-                },
-                ...prev,
-              ];
-            });
-            if (newRow.raw_message) {
-              showToast(`New ${newRow.intent} of ₱${newRow.amount} received from Telegram!`);
-            }
+          if (!newRow || newRow.user_id !== uid) return;
+          setTransactions((prev) => {
+            if (prev.some((t) => t.id === newRow.id)) return prev;
+            return [
+              {
+                id: newRow.id,
+                userId: newRow.user_id,
+                accountName: newRow.account_name,
+                amount: parseFloat(newRow.amount) || 0,
+                intent: newRow.intent,
+                category: newRow.category || 'General',
+                notes: newRow.notes || '',
+                rawMessage: newRow.raw_message,
+                createdAt: newRow.created_at,
+              },
+              ...prev,
+            ];
+          });
+          if (newRow.raw_message) {
+            showToast(`New ${newRow.intent} of ₱${newRow.amount} from Telegram.`);
           }
         }
       )
       .on(
         'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'accounts' },
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'accounts',
+          filter: `user_id=eq.${uid}`,
+        },
         (payload: any) => {
           const updated = payload.new;
-          if (updated) {
-            setAccounts((prev) =>
-              prev.map((acc) =>
-                acc.id === updated.id || acc.name === updated.name
-                  ? { ...acc, balance: parseFloat(updated.balance) || 0 }
-                  : acc
-              )
-            );
-          }
+          if (!updated || updated.user_id !== uid) return;
+          setAccounts((prev) =>
+            prev.map((acc) =>
+              acc.id === updated.id || acc.name === updated.name
+                ? { ...acc, balance: parseFloat(updated.balance) || 0 }
+                : acc
+            )
+          );
         }
       )
       .subscribe();
 
     return () => {
-      subscription.unsubscribe();
       client.removeChannel(channel);
     };
-  }, [loadUserData]);
+  }, [user?.id]);
 
   // Card ordering logic:
   // 1. Cash is ALWAYS first.
   // 2. Remaining accounts sorted by largest balance descending.
-  // 3. Maximum of 4 cards displayed directly; any additional cards go into the Overflow dropdown.
+  // 3. Max 4 cards displayed directly; additional cards accessible in Overflow dropdown.
   const sortedAccounts = useMemo(() => {
     return [...accounts].sort((a, b) => {
       const aIsCash = a.bankId === 'cash' || a.name.trim().toLowerCase() === 'cash';
@@ -446,7 +509,7 @@ export function App() {
     [overflowAccounts]
   );
 
-  // Compute all due-today or overdue unconfirmed bills & salaries
+  // Due-today or overdue unconfirmed occurrences
   const allPendingOccurrences = useMemo(
     () => getAllPendingOccurrences(recurringItems, startOfLocalDay()),
     [recurringItems]
@@ -460,7 +523,6 @@ export function App() {
     [allPendingOccurrences, snoozedKeys]
   );
 
-  // Automatically pop up the Due Confirmation Modal when a due date has passed and hasn't been confirmed
   useEffect(() => {
     if (!user || isLoadingAuth || activeUnSnoozedPending.length === 0) return;
     const signature = activeUnSnoozedPending
@@ -473,7 +535,109 @@ export function App() {
     }
   }, [user, isLoadingAuth, activeUnSnoozedPending]);
 
-  // Handler: Add New Account Card (Persisted to Supabase)
+  // Handler: Save Profile (Display Name, Avatar Upload/Removal, Light/Dark Mode, Theme Palette)
+  const handleSaveProfile = async (updates: {
+    fullName: string;
+    avatarBlob?: Blob | null;
+    avatarDataUrl?: string | null;
+    removeAvatar?: boolean;
+    themeMode: ThemeMode;
+    themePalette: ThemePalette;
+  }) => {
+    if (!user) return;
+    let finalAvatarUrl: string | null = user.avatarUrl || null;
+
+    if (updates.removeAvatar) {
+      finalAvatarUrl = null;
+      if (isSupabaseConfigured && supabase) {
+        await supabase.storage
+          .from('avatars')
+          .remove([`${user.id}/avatar.jpg`])
+          .catch(() => {});
+      }
+    } else if (updates.avatarBlob || updates.avatarDataUrl) {
+      let uploadedPublicUrl: string | null = null;
+      if (isSupabaseConfigured && supabase && updates.avatarBlob) {
+        const storagePath = `${user.id}/avatar.jpg`;
+        const { error: uploadErr } = await supabase.storage
+          .from('avatars')
+          .upload(storagePath, updates.avatarBlob, {
+            upsert: true,
+            contentType: 'image/jpeg',
+            cacheControl: '3600',
+          });
+
+        if (!uploadErr) {
+          const { data: urlData } = supabase.storage
+            .from('avatars')
+            .getPublicUrl(storagePath);
+          if (urlData?.publicUrl) {
+            uploadedPublicUrl = `${urlData.publicUrl}?t=${Date.now()}`;
+          }
+        }
+      }
+
+      const candidate = uploadedPublicUrl || updates.avatarDataUrl || null;
+      if (candidate && isSafeAvatarUrl(candidate)) {
+        finalAvatarUrl = candidate;
+      }
+    }
+
+    setThemeMode(updates.themeMode);
+    setThemePalette(updates.themePalette);
+
+    if (isSupabaseConfigured && supabase) {
+      const { error: profErr } = await supabase.from('profiles').upsert(
+        {
+          id: user.id,
+          full_name: updates.fullName,
+          avatar_url: finalAvatarUrl,
+          theme_mode: updates.themeMode,
+          theme_palette: updates.themePalette,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      );
+
+      if (profErr && isMissingSchemaError(profErr)) {
+        // Fallback if theme_mode/theme_palette columns haven't been migrated yet
+        await supabase.from('profiles').upsert(
+          {
+            id: user.id,
+            full_name: updates.fullName,
+            avatar_url: finalAvatarUrl,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'id' }
+        );
+      }
+
+      // Keep auth display name in sync (never store large data URIs in JWT metadata)
+      await supabase.auth.updateUser({
+        data: {
+          full_name: updates.fullName,
+          ...(finalAvatarUrl && finalAvatarUrl.startsWith('https://')
+            ? { avatar_url: finalAvatarUrl }
+            : {}),
+        },
+      });
+    }
+
+    setUser((prev) =>
+      prev
+        ? {
+            ...prev,
+            fullName: updates.fullName,
+            avatarUrl: finalAvatarUrl,
+            themeMode: updates.themeMode,
+            themePalette: updates.themePalette,
+          }
+        : prev
+    );
+    showToast('Profile updated.');
+  };
+
+  // Handler: Add New Account Card
   const handleAddAccount = async (data: {
     name: string;
     bankId: string;
@@ -483,7 +647,7 @@ export function App() {
     last4?: string;
   }) => {
     if (!user) return;
-    const bank = resolveBankOption(data.bankId);
+    const bank = resolveBankOption(data.bankId, data.name);
     const optimisticAccount: Account = {
       id: `acc-${Date.now()}`,
       name: data.name,
@@ -516,13 +680,12 @@ export function App() {
         .single();
 
       if (error) {
-        console.warn('Add account insert error:', error);
         if (error.code === '23505') {
           throw new Error(`An account named "${data.name}" already exists.`);
         }
         if (isMissingSchemaError(error)) {
           setSchemaNotice(
-            `Accounts table needs the latest columns (${error.code || 'schema'}). Run supabase/schema.sql and click Retry Sync.`
+            'Run supabase/schema.sql in your Supabase SQL Editor, then click Retry Sync.'
           );
           const retry = await supabase
             .from('accounts')
@@ -536,14 +699,8 @@ export function App() {
             .single();
 
           if (retry.data) {
-            setAccounts((prev) => [
-              ...prev,
-              {
-                ...optimisticAccount,
-                id: retry.data.id,
-              },
-            ]);
-            showToast(`Added ${data.name} account card!`);
+            setAccounts((prev) => [...prev, { ...optimisticAccount, id: retry.data.id }]);
+            showToast(`Added ${data.name}.`);
             return;
           }
         }
@@ -552,19 +709,19 @@ export function App() {
 
       if (inserted) {
         setAccounts((prev) => [...prev, mapDbAccount(inserted)]);
-        showToast(`Added ${data.name} account card!`);
+        showToast(`Added ${data.name}.`);
         return;
       }
     }
 
     setAccounts((prev) => [...prev, optimisticAccount]);
-    showToast(`Added ${data.name} account card!`);
+    showToast(`Added ${data.name}.`);
   };
 
   // Handler: Delete Account Card
   const handleDeleteAccount = async (account: Account) => {
     const confirmed = window.confirm(
-      `Remove the "${account.name}" card from your accounts? Past transactions will remain in history.`
+      `Remove "${account.name}" from your cards? Past transactions will remain in history.`
     );
     if (!confirmed) return;
 
@@ -572,10 +729,10 @@ export function App() {
     if (isSupabaseConfigured && supabase && user && !account.id.startsWith('local-')) {
       await supabase.from('accounts').delete().eq('id', account.id).eq('user_id', user.id);
     }
-    showToast(`Removed ${account.name} card.`);
+    showToast(`Removed ${account.name}.`);
   };
 
-  // Handler: Add Transaction & Update Account Balance (Persisted to Supabase)
+  // Handler: Add Transaction & Update Account Balance
   const handleAddTransaction = async (data: {
     accountName: AccountName;
     amount: number;
@@ -653,10 +810,10 @@ export function App() {
         : data.intent === 'edit_balance'
         ? 'Updated'
         : 'Logged';
-    showToast(`${actionWord} ₱${data.amount.toLocaleString()} on ${data.accountName}!`);
+    showToast(`${actionWord} ₱${data.amount.toLocaleString()} on ${data.accountName}.`);
   };
 
-  // Handler: Direct Balance Edit from Card
+  // Handler: Direct Balance Edit
   const handleSaveBalance = async (accountId: string, newBalance: number) => {
     const rounded = Math.round(newBalance * 100) / 100;
     const target = accounts.find((a) => a.id === accountId);
@@ -667,11 +824,11 @@ export function App() {
       amount: rounded,
       intent: 'edit_balance',
       category: 'Balance Adjustment',
-      notes: `Updated ${target.name} balance manually to ₱${rounded.toLocaleString()}`,
+      notes: `Updated ${target.name} balance to ₱${rounded.toLocaleString()}`,
     });
   };
 
-  // Handler: Delete Transaction & Revert Account Balance
+  // Handler: Delete Transaction & Revert Balance
   const handleDeleteTransaction = async (id: string) => {
     const target = transactions.find((t) => t.id === id);
     if (!target) return;
@@ -707,7 +864,7 @@ export function App() {
     showToast('Transaction deleted.');
   };
 
-  // Handler: Save (Add / Edit) Recurring Bill or Salary Schedule
+  // Handler: Save Recurring Bill or Salary Schedule
   const handleSaveRecurring = async (
     payload: Omit<
       RecurringItem,
@@ -760,10 +917,9 @@ export function App() {
         savedItem = mapDbRecurring(res.data);
         setSchemaNotice(null);
       } else if (res.error) {
-        console.warn('recurring_items save error:', res.error);
         if (isMissingSchemaError(res.error)) {
           setSchemaNotice(
-            `recurring_items table not ready (${res.error.code || 'schema'}). Run supabase/schema.sql and click Retry Sync.`
+            'Run supabase/schema.sql in your Supabase SQL Editor, then click Retry Sync.'
           );
           usedLocalFallback = true;
         } else {
@@ -806,17 +962,13 @@ export function App() {
       return next;
     });
 
-    showToast(
-      payload.id
-        ? `Updated ${payload.name} schedule.`
-        : `Saved ${payload.name} (${payload.kind === 'income' ? 'Salary' : 'Bill'}) schedule!`
-    );
+    showToast(payload.id ? `Updated ${payload.name}.` : `Saved ${payload.name}.`);
   };
 
   // Handler: Delete Recurring Schedule
   const handleDeleteRecurring = async (item: RecurringItem) => {
     if (!user) return;
-    const confirmed = window.confirm(`Delete recurring schedule "${item.name}"?`);
+    const confirmed = window.confirm(`Delete "${item.name}"?`);
     if (!confirmed) return;
 
     setRecurringItems((prev) => {
@@ -836,7 +988,6 @@ export function App() {
     showToast(`Deleted "${item.name}".`);
   };
 
-  // Helper: persist recurring item cycle arrays
   const updateRecurringCycles = async (
     item: RecurringItem,
     updates: {
@@ -878,7 +1029,6 @@ export function App() {
     }
   };
 
-  // Handler: Confirm Due Bill / Salary Payment from Popup
   const handleConfirmOccurrence = async ({
     occurrence,
     actualAmount,
@@ -897,8 +1047,8 @@ export function App() {
       intent: isIncome ? 'income' : 'expense',
       category: item.category,
       notes: isIncome
-        ? `${item.name} (Scheduled Payday: ${cycleKey})`
-        : `${item.name} (Bill Due: ${cycleKey})`,
+        ? `${item.name} (Payday ${cycleKey})`
+        : `${item.name} (Due ${cycleKey})`,
     });
 
     const nextPaid = item.paidCycles.includes(cycleKey)
@@ -920,12 +1070,11 @@ export function App() {
 
     showToast(
       isIncome
-        ? `Confirmed ${item.name} (+₱${actualAmount.toLocaleString()}) credited to ${accountName}!`
-        : `Confirmed ${item.name} (-₱${actualAmount.toLocaleString()}) paid via ${accountName}!`
+        ? `Credited ${item.name} (+₱${actualAmount.toLocaleString()}) to ${accountName}.`
+        : `Marked ${item.name} (-₱${actualAmount.toLocaleString()}) paid via ${accountName}.`
     );
   };
 
-  // Handler: Skip cycle without touching balance
   const handleSkipOccurrence = async (occurrence: PendingOccurrence) => {
     const { item, cycleKey } = occurrence;
     const nextSkipped = item.skippedCycles.includes(cycleKey)
@@ -941,10 +1090,9 @@ export function App() {
       setIsDueModalOpen(false);
     }
 
-    showToast(`Skipped ${item.name} for cycle ${cycleKey}.`);
+    showToast(`Skipped ${item.name} for ${cycleKey}.`);
   };
 
-  // Handler: Remind Later (snooze for current session)
   const handleRemindLater = (occurrence: PendingOccurrence) => {
     const key = `${occurrence.item.id}::${occurrence.cycleKey}`;
     setSnoozedKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
@@ -956,7 +1104,6 @@ export function App() {
     }
   };
 
-  // Handler: Quick-click on the Remarks / Paid checkbox in the Bills table
   const handleQuickConfirmItem = (item: RecurringItem) => {
     const today = startOfLocalDay();
     const status = getCycleDisplayStatus(item, today);
@@ -980,10 +1127,9 @@ export function App() {
     setIsDueModalOpen(true);
   };
 
-  // Handler: Undo paid checkbox for current cycle
   const handleUndoPaidCycle = async (item: RecurringItem, cycleKey: string) => {
     const confirmed = window.confirm(
-      `Unmark "${item.name}" as paid for cycle ${cycleKey}? (Note: delete the transaction in Recent Activity if you also want to reverse the balance.)`
+      `Unmark "${item.name}" as paid for ${cycleKey}? (Delete the transaction in Recent Activity to reverse the balance as well.)`
     );
     if (!confirmed) return;
 
@@ -991,10 +1137,9 @@ export function App() {
       paidCycles: item.paidCycles.filter((c) => c !== cycleKey),
       completedOccurrences: Math.max(0, item.completedOccurrences - 1),
     });
-    showToast(`Unmarked ${item.name} for cycle ${cycleKey}.`);
+    showToast(`Unmarked ${item.name}.`);
   };
 
-  // Handler: Update Telegram Chat ID
   const handleUpdateTelegramId = async (chatId: number) => {
     if (user) {
       setUser({ ...user, telegramChatId: chatId });
@@ -1005,10 +1150,9 @@ export function App() {
           .eq('id', user.id);
       }
     }
-    showToast(`Linked Telegram Chat ID ${chatId}!`);
+    showToast('Telegram Chat ID saved.');
   };
 
-  // Handler: Sign Out
   const handleSignOut = async () => {
     await signOut();
     setUser(null);
@@ -1022,7 +1166,7 @@ export function App() {
     showToast('Signed out.');
   };
 
-  // Calculate Net Totals
+  // Totals
   const totalBalance = accounts.reduce((sum, a) => sum + a.balance, 0);
   const totalIncome = transactions
     .filter((t) => t.intent === 'income')
@@ -1031,7 +1175,6 @@ export function App() {
     .filter((t) => t.intent === 'expense')
     .reduce((sum, t) => sum + t.amount, 0);
 
-  // Group expenses & active recurring bills by account to pass into cards
   const accountExpenses: Record<string, number> = {};
   transactions
     .filter((t) => t.intent === 'expense')
@@ -1059,12 +1202,12 @@ export function App() {
 
   if (isLoadingAuth) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center">
-        <div className="w-16 h-16 rounded-2xl bg-slate-900 border border-white/10 p-3 shadow-2xl animate-pulse flex items-center justify-center">
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center">
+        <div className="w-14 h-14 rounded-2xl bg-slate-900 border border-slate-200 dark:border-white/10 p-3 shadow-lg animate-pulse flex items-center justify-center">
           <img src="/logo.png" alt="FinTrack" className="w-full h-full object-contain" />
         </div>
-        <p className="text-xs text-slate-400 mt-4 font-medium tracking-wide">
-          Connecting to FinTrack Vault...
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-4 font-medium">
+          Loading...
         </p>
       </div>
     );
@@ -1072,10 +1215,18 @@ export function App() {
 
   if (!user) {
     if (authView === 'signup') {
-      return <SignUpPage onSwitchToLogin={() => setAuthView('login')} />;
+      return (
+        <SignUpPage
+          themeMode={themeMode}
+          onToggleThemeMode={handleToggleThemeMode}
+          onSwitchToLogin={() => setAuthView('login')}
+        />
+      );
     }
     return (
       <LoginPage
+        themeMode={themeMode}
+        onToggleThemeMode={handleToggleThemeMode}
         onLogin={signInWithGoogle}
         onSwitchToSignUp={() => setAuthView('signup')}
       />
@@ -1083,19 +1234,22 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col antialiased">
-      {/* Toast message popup */}
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col antialiased transition-colors duration-200">
+      {/* Toast */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-2xl bg-emerald-500 text-slate-950 font-bold text-xs shadow-2xl flex items-center gap-2 animate-in slide-in-from-bottom duration-200">
+        <div className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-2xl bg-accent text-accent-fg font-bold text-xs shadow-2xl flex items-center gap-2 animate-in slide-in-from-bottom duration-200">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* Main Top Navigation */}
+      {/* Top Navigation */}
       <Navbar
         user={user}
+        themeMode={themeMode}
         pendingDueCount={allPendingOccurrences.length}
+        onToggleThemeMode={handleToggleThemeMode}
+        onOpenProfileModal={() => setIsProfileModalOpen(true)}
         onOpenDueReview={() => {
           setFocusedOccurrence(null);
           setSnoozedKeys([]);
@@ -1107,20 +1261,26 @@ export function App() {
         onSignOut={handleSignOut}
       />
 
-      {/* Main Body Content */}
+      {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        {/* Schema notice (only shown when a genuine missing-table/column error occurs) */}
         {schemaNotice && (
-          <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <Database className="w-4 h-4 text-amber-400 shrink-0" />
+              <Database className="w-4 h-4 text-amber-500 shrink-0" />
               <span>{schemaNotice}</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => loadUserData(user.id, { full_name: user.fullName, avatar_url: user.avatarUrl }, user.email, true)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/30 transition cursor-pointer"
+                onClick={() =>
+                  loadUserData(
+                    user.id,
+                    { full_name: user.fullName, avatar_url: user.avatarUrl },
+                    user.email,
+                    true
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-100 dark:bg-amber-500/20 hover:bg-amber-200 dark:hover:bg-amber-500/30 text-amber-900 dark:text-amber-200 transition cursor-pointer"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>Retry Sync</span>
@@ -1128,7 +1288,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setSchemaNotice(null)}
-                className="text-[11px] font-bold text-amber-300/80 hover:text-white cursor-pointer"
+                className="text-[11px] font-bold text-amber-700 dark:text-amber-300/80 hover:underline cursor-pointer"
               >
                 Dismiss
               </button>
@@ -1136,7 +1296,7 @@ export function App() {
           </div>
         )}
 
-        {/* Net Worth & High-level Stats Banner */}
+        {/* Balance Overview */}
         <TotalNetWorth
           totalBalance={totalBalance}
           totalIncome={totalIncome}
@@ -1144,33 +1304,32 @@ export function App() {
           accounts={sortedAccounts}
         />
 
-        {/* Account Cards Grid: Cash always first, then Top 3 Largest Balances (Max 4 cards shown) */}
+        {/* Account Cards: Cash first, then Top 3 Largest Balances (Max 4 cards) */}
         <section className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-emerald-400" />
+              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-accent" />
                 <span>
-                  Top Account Cards ({visibleAccounts.length} of {sortedAccounts.length})
+                  Accounts ({visibleAccounts.length} of {sortedAccounts.length})
                 </span>
               </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Cash is always first, followed by your highest-balance accounts (up to 4 cards)
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Cash first, followed by highest balances
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {/* Overflow Dropdown when user has > 4 accounts */}
               {overflowAccounts.length > 0 && (
                 <div className="relative" ref={overflowDropdownRef}>
                   <button
                     type="button"
                     onClick={() => setIsOverflowOpen((prev) => !prev)}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-slate-100 border border-white/15 hover:border-cyan-400/50 transition cursor-pointer shadow-md"
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-white/15 transition cursor-pointer shadow-sm"
                   >
                     <span>
                       Other Accounts (+{overflowAccounts.length}) •{' '}
-                      <span className="font-mono text-emerald-400">
+                      <span className="font-mono text-accent">
                         {formatCurrency(overflowTotalBalance)}
                       </span>
                     </span>
@@ -1182,31 +1341,35 @@ export function App() {
                   </button>
 
                   {isOverflowOpen && (
-                    <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-2xl z-30 overflow-hidden animate-in fade-in duration-150">
-                      <div className="px-4 py-3 border-b border-white/10 bg-slate-950/60 flex items-center justify-between">
+                    <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-900/95 backdrop-blur-xl shadow-2xl z-30 overflow-hidden animate-in fade-in duration-150">
+                      <div className="px-4 py-3 border-b border-slate-100 dark:border-white/10 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between">
                         <div>
-                          <div className="text-xs font-bold text-white">
-                            Additional Account Balances
+                          <div className="text-xs font-bold text-slate-900 dark:text-white">
+                            More Accounts
                           </div>
-                          <div className="text-[11px] text-slate-400">
-                            Cards automatically promote to Top 4 when balance grows
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Higher balances automatically move into the top 4
                           </div>
                         </div>
-                        <span className="font-mono text-xs font-bold text-emerald-400">
+                        <span className="font-mono text-xs font-bold text-accent">
                           {formatCurrency(overflowTotalBalance)}
                         </span>
                       </div>
 
-                      <div className="max-h-72 overflow-y-auto divide-y divide-white/5">
+                      <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-white/5">
                         {overflowAccounts.map((acc) => (
                           <div
                             key={acc.id}
-                            className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition"
+                            className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition"
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              <BankLogo bankIdOrName={acc.bankId || acc.name} size="sm" />
+                              <BankLogo
+                                bankIdOrName={acc.bankId}
+                                accountName={acc.name}
+                                size="sm"
+                              />
                               <div className="min-w-0">
-                                <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                                <div className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
                                   <span>{acc.name}</span>
                                   {acc.last4 && (
                                     <span className="font-mono text-[10px] text-slate-400">
@@ -1214,7 +1377,7 @@ export function App() {
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[10px] text-slate-400 truncate">
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
                                   {acc.accountType}
                                   {(accountExpenses[acc.name] || 0) > 0 &&
                                     ` • Spent -${formatCurrency(accountExpenses[acc.name])}`}
@@ -1222,11 +1385,9 @@ export function App() {
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <div className="text-right">
-                                <div className="font-mono text-xs font-extrabold text-white">
-                                  {formatCurrency(acc.balance)}
-                                </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <div className="font-mono text-xs font-extrabold text-slate-900 dark:text-white">
+                                {formatCurrency(acc.balance)}
                               </div>
                               <button
                                 type="button"
@@ -1235,7 +1396,7 @@ export function App() {
                                   setIsOverflowOpen(false);
                                   setEditingAccount(acc);
                                 }}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
@@ -1244,7 +1405,7 @@ export function App() {
                                   type="button"
                                   title="Remove Card"
                                   onClick={() => handleDeleteAccount(acc)}
-                                  className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -1258,19 +1419,17 @@ export function App() {
                 </div>
               )}
 
-              {/* Add Account Card Button */}
               <button
                 type="button"
                 onClick={() => setIsAddAccountOpen(true)}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-emerald-500 hover:text-slate-950 text-white border border-white/15 hover:border-emerald-400 transition-all cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 dark:bg-white/10 hover:bg-accent hover:text-accent-fg text-white border border-transparent dark:border-white/15 transition-all cursor-pointer shadow-sm"
               >
                 <Plus className="w-4 h-4 stroke-[2.5]" />
-                <span>Add Account Card</span>
+                <span>Add Card</span>
               </button>
             </div>
           </div>
 
-          {/* Strictly max 4 cards displayed in the grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {visibleAccounts.map((acc) => (
               <AccountCard
@@ -1283,22 +1442,21 @@ export function App() {
               />
             ))}
 
-            {/* Only show inline dashed Add Card tile when user has fewer than 4 cards */}
             {visibleAccounts.length < 4 && (
               <button
                 type="button"
                 onClick={() => setIsAddAccountOpen(true)}
-                className="min-h-[220px] p-6 rounded-2xl border-2 border-dashed border-white/15 hover:border-emerald-400/60 bg-slate-900/40 hover:bg-emerald-500/[0.06] flex flex-col items-center justify-center gap-3 text-slate-400 hover:text-emerald-300 transition-all group cursor-pointer"
+                className="min-h-[220px] p-6 rounded-2xl border-2 border-dashed border-slate-300 dark:border-white/15 hover:border-accent bg-white/60 dark:bg-slate-900/40 hover:bg-accent/[0.05] flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400 hover:text-accent transition-all group cursor-pointer"
               >
-                <div className="w-12 h-12 rounded-2xl bg-white/5 group-hover:bg-emerald-500/20 border border-white/10 group-hover:border-emerald-400/40 flex items-center justify-center transition">
+                <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-white/5 group-hover:bg-accent/15 border border-slate-200 dark:border-white/10 flex items-center justify-center transition">
                   <Plus className="w-6 h-6" />
                 </div>
                 <div className="text-center">
-                  <div className="text-sm font-bold text-slate-200 group-hover:text-white">
+                  <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
                     Add Account Card
                   </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
-                    MariBank, BDO, BPI, Maya, GoTyme &amp; 15+ more
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Add another bank or e-wallet
                   </div>
                 </div>
               </button>
@@ -1306,7 +1464,7 @@ export function App() {
           </div>
         </section>
 
-        {/* Recurring Bills & Salary Schedule Section */}
+        {/* Bills & Salary Schedule */}
         <RecurringBillsSection
           recurringItems={recurringItems}
           accounts={sortedAccounts}
@@ -1332,10 +1490,10 @@ export function App() {
           onLogSalaryNow={() => openAddEntryModal('income', 'Salary')}
         />
 
-        {/* Visual Analytics: Spending by Category & Outflow by Account */}
+        {/* Analytics */}
         <AnalyticsSection transactions={transactions} accounts={sortedAccounts} />
 
-        {/* Transactions Table / Activity Feed */}
+        {/* Activity Feed */}
         <TransactionList
           transactions={transactions}
           accounts={sortedAccounts}
@@ -1343,18 +1501,25 @@ export function App() {
         />
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-white/5 py-6 mt-12 text-center text-xs text-slate-400">
-        <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Shield className="w-4 h-4 text-emerald-400" />
-            <span>Supabase Auth &amp; RLS Protected • Activepieces &amp; Telegram Enabled</span>
-          </div>
-          <div>FinTrack Philippines © 2026</div>
+      {/* Clean Minimal Footer */}
+      <footer className="border-t border-slate-200/80 dark:border-white/5 py-6 mt-12 text-center text-xs text-slate-400">
+        <div className="max-w-7xl mx-auto px-4">
+          © 2026 FinTrack
         </div>
       </footer>
 
       {/* Modals */}
+      <ProfileModal
+        isOpen={isProfileModalOpen}
+        user={user}
+        themeMode={themeMode}
+        themePalette={themePalette}
+        onClose={() => setIsProfileModalOpen(false)}
+        onChangeThemeMode={(m) => setThemeMode(m)}
+        onChangeThemePalette={(p) => setThemePalette(p)}
+        onSaveProfile={handleSaveProfile}
+      />
+
       <AddAccountModal
         isOpen={isAddAccountOpen}
         onClose={() => setIsAddAccountOpen(false)}

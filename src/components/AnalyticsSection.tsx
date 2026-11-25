@@ -1,7 +1,8 @@
 import React from 'react';
 import { Layers, Tag } from 'lucide-react';
-import { Transaction, Account } from '../types';
-import { formatCurrency } from '../lib/formatters';
+import { Transaction, Account } from '@/types';
+import { formatCurrency } from '@/lib/formatters';
+import { resolveBankOption } from '@/lib/phBanks';
 import { BankLogo } from './BankLogo';
 
 interface AnalyticsSectionProps {
@@ -10,14 +11,14 @@ interface AnalyticsSectionProps {
 }
 
 const categoryColors = [
-  '#10b981', // emerald
-  '#f59e0b', // amber
-  '#6366f1', // indigo
-  '#ec4899', // pink
-  '#06b6d4', // cyan
-  '#8b5cf6', // purple
-  '#f97316', // orange
-  '#64748b', // slate
+  '#10b981',
+  '#f59e0b',
+  '#6366f1',
+  '#ec4899',
+  '#06b6d4',
+  '#8b5cf6',
+  '#f97316',
+  '#64748b',
 ];
 
 export const AnalyticsSection: React.FC<AnalyticsSectionProps> = ({
@@ -27,18 +28,14 @@ export const AnalyticsSection: React.FC<AnalyticsSectionProps> = ({
   const expenseTx = transactions.filter((t) => t.intent === 'expense');
   const totalExpense = expenseTx.reduce((sum, t) => sum + t.amount, 0);
 
-  // Group by Category
   const categoryTotals: Record<string, number> = {};
   expenseTx.forEach((tx) => {
-    const cat = tx.category || 'General / Other';
+    const cat = tx.category || 'Other';
     categoryTotals[cat] = (categoryTotals[cat] || 0) + tx.amount;
   });
 
-  const sortedCategories = Object.entries(categoryTotals).sort(
-    ([, a], [, b]) => b - a
-  );
+  const sortedCategories = Object.entries(categoryTotals).sort(([, a], [, b]) => b - a);
 
-  // Group by Account
   const accountExpenses: Record<string, number> = {};
   expenseTx.forEach((tx) => {
     accountExpenses[tx.accountName] = (accountExpenses[tx.accountName] || 0) + tx.amount;
@@ -47,25 +44,29 @@ export const AnalyticsSection: React.FC<AnalyticsSectionProps> = ({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
       {/* Category Breakdown */}
-      <div className="p-6 rounded-3xl border border-white/10 bg-slate-900/60 glass-panel shadow-xl">
+      <div className="p-6 rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-slate-900/60 shadow-sm dark:shadow-xl">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400">
+            <div className="p-2 rounded-xl bg-accent/15 text-accent">
               <Tag className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-bold text-base text-white">Spending by Category</h3>
-              <p className="text-xs text-slate-400">Where your money went</p>
+              <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                Spending by Category
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Breakdown of logged expenses
+              </p>
             </div>
           </div>
-          <span className="text-xs font-mono font-semibold text-slate-300">
-            {sortedCategories.length} Categories
+          <span className="text-xs font-mono font-semibold text-slate-500 dark:text-slate-300">
+            {sortedCategories.length} {sortedCategories.length === 1 ? 'category' : 'categories'}
           </span>
         </div>
 
         {sortedCategories.length === 0 ? (
-          <div className="py-8 text-center text-sm text-slate-400">
-            No expenses logged yet. Add one or send a message via Telegram!
+          <div className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+            No expenses logged yet.
           </div>
         ) : (
           <div className="space-y-4">
@@ -76,19 +77,18 @@ export const AnalyticsSection: React.FC<AnalyticsSectionProps> = ({
               return (
                 <div key={category} className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-200 flex items-center gap-2">
+                    <span className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-2">
                       <span
                         className="w-2.5 h-2.5 rounded-full"
                         style={{ backgroundColor: color }}
                       />
                       {category}
                     </span>
-                    <span className="font-mono text-slate-300">
+                    <span className="font-mono text-slate-600 dark:text-slate-300">
                       {formatCurrency(amount)} ({percentage.toFixed(1)}%)
                     </span>
                   </div>
-                  {/* Progress bar */}
-                  <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                  <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                     <div
                       className="h-full rounded-full transition-all duration-500"
                       style={{
@@ -105,15 +105,19 @@ export const AnalyticsSection: React.FC<AnalyticsSectionProps> = ({
       </div>
 
       {/* Account Spending Distribution */}
-      <div className="p-6 rounded-3xl border border-white/10 bg-slate-900/60 glass-panel shadow-xl">
+      <div className="p-6 rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-slate-900/60 shadow-sm dark:shadow-xl">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-violet-500/10 text-violet-400">
+            <div className="p-2 rounded-xl bg-accent/15 text-accent">
               <Layers className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-bold text-base text-white">Outflow per Account</h3>
-              <p className="text-xs text-slate-400">Expenses distributed across channels</p>
+              <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                Outflow per Account
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Spending across your cards
+              </p>
             </div>
           </div>
         </div>
@@ -122,25 +126,26 @@ export const AnalyticsSection: React.FC<AnalyticsSectionProps> = ({
           {accounts.map((acc) => {
             const spent = accountExpenses[acc.name] || 0;
             const pct = totalExpense > 0 ? (spent / totalExpense) * 100 : 0;
+            const bank = resolveBankOption(acc.bankId, acc.name);
 
             return (
               <div key={acc.id} className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-200 flex items-center gap-2">
-                    <BankLogo bankIdOrName={acc.bankId || acc.name} size="xs" />
+                  <span className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-2">
+                    <BankLogo bankIdOrName={acc.bankId} accountName={acc.name} size="xs" />
                     {acc.name}
                   </span>
-                  <div className="flex items-center gap-2 font-mono text-slate-300">
+                  <div className="flex items-center gap-2 font-mono text-slate-600 dark:text-slate-300">
                     <span>{formatCurrency(spent)}</span>
                     <span className="text-slate-400">({pct.toFixed(1)}%)</span>
                   </div>
                 </div>
-                <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                   <div
                     className="h-full rounded-full transition-all duration-500"
                     style={{
                       width: `${pct}%`,
-                      backgroundColor: acc.color,
+                      backgroundColor: bank.color,
                     }}
                   />
                 </div>
@@ -152,4 +157,3 @@ export const AnalyticsSection: React.FC<AnalyticsSectionProps> = ({
     </div>
   );
 };
-

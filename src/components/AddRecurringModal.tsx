@@ -6,9 +6,9 @@ import {
   RecurrenceFrequency,
   RecurringItem,
   RecurringKind,
-} from '../types';
+} from '@/types';
 import { BankLogo } from './BankLogo';
-import { formatOrdinal, startOfLocalDay, toCycleKey } from '../lib/recurringEngine';
+import { formatOrdinal, startOfLocalDay, toCycleKey } from '@/lib/recurringEngine';
 
 interface AddRecurringModalProps {
   isOpen: boolean;
@@ -92,7 +92,9 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
       setSecondDueDay(editingItem.secondDueDay || 20);
       setStartDate(editingItem.startDate || firstOfMonthStr);
       setDurationType(editingItem.durationType);
-      setTotalOccurrences(editingItem.totalOccurrences ? editingItem.totalOccurrences.toString() : '2');
+      setTotalOccurrences(
+        editingItem.totalOccurrences ? editingItem.totalOccurrences.toString() : '2'
+      );
       setEndDate(editingItem.endDate || '');
       setAlreadyPaidThisMonth(false);
       setNotes(editingItem.notes || '');
@@ -125,7 +127,6 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
   const categories = kind === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
   const selectedAccount = accounts.find((a) => a.name === accountName);
 
-  // Show the "Already paid/received this month?" helper when adding a new monthly/semi-monthly bill whose day has already passed this month
   const currentDay = today.getDate();
   const hasPassedThisMonth =
     !editingItem &&
@@ -146,13 +147,13 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
     setError(null);
 
     const cleanName = name.trim();
-    if (!cleanName) {
-      setError(kind === 'income' ? 'Please enter a salary or income name.' : 'Please enter a bill name.');
+    if (!cleanName || cleanName.length > 80) {
+      setError('Please enter a name (1–80 characters).');
       return;
     }
 
     const parsedAmount = parseFloat(amount);
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 999_999_999_999) {
       setError('Please enter a valid amount greater than 0.');
       return;
     }
@@ -160,7 +161,7 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
     let parsedMax: number | null = null;
     if (isRange) {
       const m = parseFloat(amountMax);
-      if (isNaN(m) || m <= parsedAmount) {
+      if (!Number.isFinite(m) || m <= parsedAmount || m > 999_999_999_999) {
         setError('Maximum estimated amount must be greater than the minimum amount.');
         return;
       }
@@ -169,22 +170,20 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
 
     if (durationType === 'fixed_count') {
       const count = parseInt(totalOccurrences, 10);
-      if (isNaN(count) || count < 1) {
-        setError('Total installments/payments must be at least 1.');
+      if (isNaN(count) || count < 1 || count > 240) {
+        setError('Total installments must be between 1 and 240.');
         return;
       }
     }
 
     if (durationType === 'until_date' && !endDate) {
-      setError('Please choose an end date for this duration.');
+      setError('Please choose an end date.');
       return;
     }
 
-    // Build initial paidCycles if user marked this month's already-passed cycle as already settled
     const initialPaidCycles: string[] = editingItem ? [...editingItem.paidCycles] : [];
     if (hasPassedThisMonth && alreadyPaidThisMonth) {
-      const daysToMark =
-        recurrence === 'semi_monthly' ? [dueDay, secondDueDay] : [dueDay];
+      const daysToMark = recurrence === 'semi_monthly' ? [dueDay, secondDueDay] : [dueDay];
       for (const d of daysToMark) {
         if (d <= currentDay) {
           const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
@@ -202,7 +201,7 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
 
     const effectiveDueDay =
       recurrence === 'one_time' || recurrence === 'yearly'
-        ? parseInt((effectiveStartDate.split('-')[2] || '1'), 10)
+        ? parseInt(effectiveStartDate.split('-')[2] || '1', 10)
         : dueDay;
 
     setIsSubmitting(true);
@@ -229,35 +228,30 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
             : null,
         endDate: durationType === 'until_date' ? endDate : null,
         paidCycles: initialPaidCycles,
-        notes: notes.trim(),
+        notes: notes.trim().slice(0, 200),
         isActive: true,
       });
       onClose();
     } catch (err: any) {
-      setError(err?.message || 'Failed to save schedule. Please try again.');
+      setError(err?.message || 'Failed to save schedule.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200 overflow-y-auto">
-      <div className="w-full max-w-lg rounded-3xl border border-white/10 bg-slate-900 p-6 shadow-2xl glass-panel relative my-auto max-h-[92vh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/75 backdrop-blur-sm animate-in fade-in duration-200 overflow-y-auto">
+      <div className="w-full max-w-lg rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 p-6 shadow-2xl relative my-auto max-h-[92vh] overflow-y-auto">
         <button
+          type="button"
           onClick={onClose}
-          className="absolute right-5 top-5 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+          className="absolute right-5 top-5 p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
 
         <div className="flex items-center gap-2.5 mb-4">
-          <div
-            className={`p-2 rounded-xl ${
-              kind === 'income'
-                ? 'bg-emerald-500/15 text-emerald-400'
-                : 'bg-cyan-500/15 text-cyan-400'
-            }`}
-          >
+          <div className="p-2 rounded-xl bg-accent/15 text-accent">
             {kind === 'income' ? (
               <Banknote className="w-5 h-5" />
             ) : (
@@ -265,81 +259,78 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
             )}
           </div>
           <div>
-            <h2 className="text-xl font-bold text-white">
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white">
               {editingItem
                 ? `Edit ${kind === 'income' ? 'Salary Schedule' : 'Recurring Bill'}`
                 : kind === 'income'
-                ? 'Add Salary / Recurring Income'
-                : 'Add Recurring Bill / Expense'}
+                ? 'Add Salary Schedule'
+                : 'Add Recurring Bill'}
             </h2>
-            <p className="text-xs text-slate-400">
-              Set the due date, account, and duration — we&apos;ll prompt you to confirm when it&apos;s due
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Set the due date, account, and duration
             </p>
           </div>
         </div>
 
-        {/* Kind toggle */}
-        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-950 border border-white/10 mb-5">
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-white/10 mb-5">
           <button
             type="button"
             onClick={() => handleKindSwitch('expense')}
             className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
               kind === 'expense'
-                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            Recurring Bill / Expense
+            Recurring Bill
           </button>
           <button
             type="button"
             onClick={() => handleKindSwitch('income')}
             className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
               kind === 'income'
-                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            Salary / Recurring Income
+            Salary / Income
           </button>
         </div>
 
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-200 flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+          <div className="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-200 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Name & Category */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                {kind === 'income' ? 'Income / Salary Name' : 'Bill Name'}
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                {kind === 'income' ? 'Income Name' : 'Bill Name'}
               </label>
               <input
                 type="text"
                 required
+                maxLength={80}
                 placeholder={
-                  kind === 'income'
-                    ? 'e.g. Company Payroll'
-                    : 'e.g. Netflix, Billease, Wifi'
+                  kind === 'income' ? 'e.g. Company Payroll' : 'e.g. Netflix, Billease, Wifi'
                 }
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/50"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-accent"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Category
               </label>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-white/10 text-sm text-slate-200 focus:outline-none focus:border-emerald-500/50"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:border-accent"
               >
                 {categories.map((c) => (
                   <option key={c} value={c}>
@@ -350,20 +341,19 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
             </div>
           </div>
 
-          {/* Amount + Variable Range toggle */}
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-semibold text-slate-300">
-                {isRange ? 'Estimated Amount Range (PHP ₱)' : 'Amount (PHP ₱)'}
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                {isRange ? 'Estimated Range (₱)' : 'Amount (₱)'}
               </label>
-              <label className="flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer select-none">
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={isRange}
                   onChange={(e) => setIsRange(e.target.checked)}
-                  className="rounded border-slate-600 bg-slate-800 text-emerald-500 focus:ring-emerald-500/40"
+                  className="rounded border-slate-300 dark:border-slate-600"
                 />
-                <span>Variable range (e.g. 1700–1800)</span>
+                <span>Variable range</span>
               </label>
             </div>
 
@@ -379,7 +369,7 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
                   placeholder={isRange ? 'Min (e.g. 1700)' : '0.00'}
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
-                  className="w-full pl-8 pr-4 py-2.5 rounded-xl bg-slate-800/80 border border-white/10 text-white font-mono text-sm font-bold placeholder-slate-500 focus:outline-none focus:border-emerald-500/50"
+                  className="w-full pl-8 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white font-mono text-sm font-bold placeholder-slate-400 focus:outline-none focus:border-accent"
                 />
               </div>
 
@@ -395,27 +385,27 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
                     placeholder="Max (e.g. 1800)"
                     value={amountMax}
                     onChange={(e) => setAmountMax(e.target.value)}
-                    className="w-full pl-8 pr-4 py-2.5 rounded-xl bg-slate-800/80 border border-white/10 text-white font-mono text-sm font-bold placeholder-slate-500 focus:outline-none focus:border-emerald-500/50"
+                    className="w-full pl-8 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white font-mono text-sm font-bold placeholder-slate-400 focus:outline-none focus:border-accent"
                   />
                 </div>
               )}
             </div>
           </div>
 
-          {/* Account Charged / Credited */}
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1">
-              {kind === 'income' ? 'Account Deposited Into' : 'Account Charged'}
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              {kind === 'income' ? 'Deposit Account' : 'Charged Account'}
             </label>
             <div className="flex items-center gap-2.5">
               <BankLogo
-                bankIdOrName={selectedAccount?.bankId || accountName}
+                bankIdOrName={selectedAccount?.bankId}
+                accountName={accountName}
                 size="sm"
               />
               <select
                 value={accountName}
                 onChange={(e) => setAccountName(e.target.value)}
-                className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-white/10 text-sm text-slate-200 focus:outline-none focus:border-emerald-500/50"
+                className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:border-accent"
               >
                 {accounts.map((acc) => (
                   <option key={acc.id} value={acc.name}>
@@ -426,25 +416,24 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
             </div>
           </div>
 
-          {/* Recurrence & Due Date */}
-          <div className="p-4 rounded-2xl bg-slate-950/60 border border-white/10 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
-              <Repeat className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Schedule &amp; Due Date</span>
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/10 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
+              <Repeat className="w-3.5 h-3.5 text-accent" />
+              <span>Schedule &amp; Duration</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                   Frequency
                 </label>
                 <select
                   value={recurrence}
                   onChange={(e) => setRecurrence(e.target.value as RecurrenceFrequency)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800/90 border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-emerald-500/50"
+                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-white/10 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-accent"
                 >
                   <option value="monthly">Monthly</option>
-                  <option value="semi_monthly">Semi-Monthly (2 dates / mo)</option>
+                  <option value="semi_monthly">Semi-Monthly (2 dates/mo)</option>
                   <option value="weekly">Weekly</option>
                   <option value="quarterly">Quarterly</option>
                   <option value="yearly">Yearly</option>
@@ -454,13 +443,13 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
 
               {(recurrence === 'monthly' || recurrence === 'quarterly') && (
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                    Due Day of Month
+                  <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                    Due Day
                   </label>
                   <select
                     value={dueDay}
                     onChange={(e) => setDueDay(parseInt(e.target.value, 10))}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-800/90 border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-emerald-500/50"
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-white/10 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-accent"
                   >
                     {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => (
                       <option key={day} value={day}>
@@ -474,13 +463,13 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
               {recurrence === 'semi_monthly' && (
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                       1st Day
                     </label>
                     <select
                       value={dueDay}
                       onChange={(e) => setDueDay(parseInt(e.target.value, 10))}
-                      className="w-full px-2.5 py-2 rounded-xl bg-slate-800/90 border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-emerald-500/50"
+                      className="w-full px-2.5 py-2 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-white/10 text-xs text-slate-800 dark:text-slate-200"
                     >
                       {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => (
                         <option key={day} value={day}>
@@ -490,13 +479,13 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                       2nd Day
                     </label>
                     <select
                       value={secondDueDay}
                       onChange={(e) => setSecondDueDay(parseInt(e.target.value, 10))}
-                      className="w-full px-2.5 py-2 rounded-xl bg-slate-800/90 border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-emerald-500/50"
+                      className="w-full px-2.5 py-2 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-white/10 text-xs text-slate-800 dark:text-slate-200"
                     >
                       {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => (
                         <option key={day} value={day}>
@@ -510,78 +499,76 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
 
               {(recurrence === 'one_time' || recurrence === 'weekly' || recurrence === 'yearly') && (
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                     {recurrence === 'one_time' ? 'Due Date' : 'Start Date'}
                   </label>
                   <input
                     type="date"
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-800/90 border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-emerald-500/50"
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-white/10 text-xs text-slate-800 dark:text-slate-200"
                   />
                 </div>
               )}
             </div>
 
-            {/* Duration controls */}
             {recurrence !== 'one_time' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                     Duration
                   </label>
                   <select
                     value={durationType}
                     onChange={(e) => setDurationType(e.target.value as DurationType)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-800/90 border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-emerald-500/50"
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-white/10 text-xs text-slate-800 dark:text-slate-200"
                   >
-                    <option value="ongoing">Ongoing (Monthly / Indefinite)</option>
-                    <option value="fixed_count">Fixed Installments (e.g. 2 or 6 mos)</option>
-                    <option value="until_date">Until Specific End Date</option>
+                    <option value="ongoing">Ongoing</option>
+                    <option value="fixed_count">Fixed Installments</option>
+                    <option value="until_date">Until End Date</option>
                   </select>
                 </div>
 
                 {durationType === 'fixed_count' && (
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                       Number of Payments
                     </label>
                     <input
                       type="number"
                       min={1}
-                      max={120}
+                      max={240}
                       value={totalOccurrences}
                       onChange={(e) => setTotalOccurrences(e.target.value)}
-                      placeholder="e.g. 2"
-                      className="w-full px-3 py-2 rounded-xl bg-slate-800/90 border border-white/10 text-xs text-white font-mono focus:outline-none focus:border-emerald-500/50"
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-white/10 text-xs text-slate-900 dark:text-white font-mono"
                     />
                   </div>
                 )}
 
                 {durationType === 'until_date' && (
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                       End Date
                     </label>
                     <input
                       type="date"
                       value={endDate}
                       onChange={(e) => setEndDate(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-800/90 border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-emerald-500/50"
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-white/10 text-xs text-slate-800 dark:text-slate-200"
                     />
                   </div>
                 )}
 
                 {durationType === 'ongoing' && (
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                      Effective From
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                      Start Date
                     </label>
                     <input
                       type="date"
                       value={startDate}
                       onChange={(e) => setStartDate(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-800/90 border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-emerald-500/50"
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-white/10 text-xs text-slate-800 dark:text-slate-200"
                     />
                   </div>
                 )}
@@ -589,62 +576,51 @@ export const AddRecurringModal: React.FC<AddRecurringModalProps> = ({
             )}
 
             {hasPassedThisMonth && (
-              <label className="flex items-start gap-2.5 pt-2 border-t border-white/5 cursor-pointer select-none">
+              <label className="flex items-start gap-2.5 pt-2 border-t border-slate-200 dark:border-white/5 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={alreadyPaidThisMonth}
                   onChange={(e) => setAlreadyPaidThisMonth(e.target.checked)}
-                  className="mt-0.5 rounded border-slate-600 bg-slate-800 text-emerald-500 focus:ring-emerald-500/40"
+                  className="mt-0.5 rounded border-slate-300 dark:border-slate-600"
                 />
-                <span className="text-[11px] text-slate-300 leading-relaxed">
-                  Already {kind === 'income' ? 'received' : 'paid'} for this month?{' '}
+                <span className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Already {kind === 'income' ? 'received' : 'paid'} this month?{' '}
                   <span className="text-slate-400">
-                    Leave unchecked to trigger a confirmation popup for this month&apos;s passed due date.
+                    Leave unchecked to prompt confirmation right away.
                   </span>
                 </span>
               </label>
             )}
           </div>
 
-          {/* Notes */}
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1">
-              Remarks / Notes <span className="text-slate-500 font-normal">(optional)</span>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Remarks <span className="text-slate-400 font-normal">(optional)</span>
             </label>
             <input
               type="text"
-              placeholder="e.g. Auto-debited from digital bank, account ref #..."
+              maxLength={200}
+              placeholder="Optional note"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl bg-slate-800/80 border border-white/10 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500/50"
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-sm text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-accent"
             />
           </div>
 
-          {/* Submit */}
           <div className="flex gap-2.5 pt-1">
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-3 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
+              className="flex-1 py-3 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className={`flex-1 py-3 rounded-xl text-xs font-bold transition shadow-lg cursor-pointer ${
-                kind === 'income'
-                  ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-emerald-500/20'
-                  : 'bg-cyan-400 hover:bg-cyan-300 text-slate-950 shadow-cyan-500/20'
-              }`}
+              className="flex-1 py-3 rounded-xl text-xs font-bold bg-accent hover:bg-accent-hover text-accent-fg transition shadow-md cursor-pointer"
             >
-              {isSubmitting
-                ? 'Saving...'
-                : editingItem
-                ? 'Save Changes'
-                : kind === 'income'
-                ? 'Save Salary Schedule'
-                : 'Save Recurring Bill'}
+              {isSubmitting ? 'Saving...' : editingItem ? 'Save Changes' : 'Save Schedule'}
             </button>
           </div>
         </form>
