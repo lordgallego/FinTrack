@@ -1,0 +1,54 @@
+.rolling-balance {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.rolling-digit-slot {
+  position: relative;
+  display: inline-block;
+  height: 1.15em;
+  overflow: hidden;
+  vertical-align: bottom;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 12%,
+    black 88%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 12%,
+    black 88%,
+    transparent 100%
+  );
+}
+
+.rolling-digit-reel {
+  display: flex;
+  flex-direction: column;
+  will-change: transform;
+}
+
+.rolling-digit-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.15em;
+  line-height: 1.15em;
+  flex-shrink: 0;
+}
+
+.rolling-static-char {
+  display: inline-block;
+  line-height: 1.15em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rolling-digit-reel {
+    transition: none !important;
+  }
+}

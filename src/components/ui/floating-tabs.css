@@ -4,29 +4,31 @@
  */
 
 .uiv-tab-menu {
-  --uiv-glass-border: rgba(255, 255, 255, 0.35);
   --uiv-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
   position: relative;
   width: calc(100% - 20px);
   max-width: 520px;
-  backdrop-filter: blur(12px) saturate(180%) contrast(200%);
-  -webkit-backdrop-filter: blur(12px) saturate(180%) contrast(200%);
-  background: rgba(0, 122, 255, 0.404);
-  border: 1px solid var(--uiv-glass-border);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+  backdrop-filter: blur(16px) saturate(165%);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  background: var(--uiv-tab-bg, rgba(5, 150, 105, 0.9));
+  border: 1px solid var(--uiv-tab-border, rgba(255, 255, 255, 0.38));
+  box-shadow: var(--uiv-tab-shadow, 0 12px 32px -4px rgba(5, 150, 105, 0.36));
   padding: 8px;
   border-radius: 99rem;
   display: flex;
   justify-content: center;
   gap: 8px;
   z-index: 40;
+  transition:
+    background 0.25s ease,
+    border-color 0.25s ease,
+    box-shadow 0.25s ease;
 }
 
 .dark .uiv-tab-menu {
-  background: rgba(0, 122, 255, 0.32);
-  border-color: rgba(255, 255, 255, 0.22);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(14px) saturate(185%);
+  -webkit-backdrop-filter: blur(14px) saturate(185%);
 }
 
 .uiv-tab-menu::after {
@@ -35,9 +37,9 @@
   inset: 0;
   border-radius: inherit;
   box-shadow:
-    inset 2px 2px 5px -2px rgba(255, 255, 255, 0.4),
-    inset -2px -2px 5px 2px rgba(255, 255, 255, 0.4),
-    inset 0 -2px 0 rgba(255, 255, 255, 0.2);
+    inset 2px 2px 5px -2px rgba(255, 255, 255, 0.42),
+    inset -2px -2px 5px 2px rgba(255, 255, 255, 0.25),
+    inset 0 -2px 0 rgba(255, 255, 255, 0.22);
   pointer-events: none;
   z-index: -1;
 }
@@ -66,13 +68,13 @@
 }
 
 .uiv-tab-item:hover {
-  background-color: rgba(255, 255, 255, 0.3);
+  background-color: rgba(255, 255, 255, 0.24);
   box-shadow:
-    inset 2px 2px 5px -2px rgba(255, 255, 255, 0.4),
-    inset -2px -1px 5px 0 rgba(255, 255, 255, 0.4),
-    inset 0 -2px 0 rgba(255, 255, 255, 0.2);
+    inset 2px 2px 5px -2px rgba(255, 255, 255, 0.45),
+    inset -2px -1px 5px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -2px 0 rgba(255, 255, 255, 0.22);
   transform: rotate(2.2deg);
-  color: rgba(0, 122, 255, 0.85);
+  color: #ffffff;
 }
 
 .uiv-tab-item svg {
@@ -92,17 +94,14 @@
   max-width: 100%;
 }
 
-.uiv-tab-item.uiv-tab-item--active {
-  background: rgba(237, 237, 237, 0.72);
-  color: rgba(0, 122, 255, 0.95);
+.uiv-tab-item.uiv-tab-item--active,
+.uiv-tab-item.uiv-tab-item--active:hover {
+  background: var(--uiv-tab-active-bg, rgba(255, 255, 255, 0.95));
+  color: var(--uiv-tab-active-color, #047857);
   box-shadow:
-    inset 2px 2px 5px -2px rgba(255, 255, 255, 0.55),
-    inset -2px -2px 5px 0 rgba(255, 255, 255, 0.35);
-}
-
-.dark .uiv-tab-item.uiv-tab-item--active {
-  background: rgba(248, 250, 252, 0.88);
-  color: #0066dd;
+    inset 2px 2px 5px -2px rgba(255, 255, 255, 0.65),
+    inset -2px -2px 5px 0 rgba(255, 255, 255, 0.35),
+    0 2px 8px rgba(0, 0, 0, 0.12);
 }
 
 .uiv-tab-item:active {

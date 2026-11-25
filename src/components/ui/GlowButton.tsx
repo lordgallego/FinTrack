@@ -19,7 +19,7 @@ interface GlowButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> 
 export const GlowButton: React.FC<GlowButtonProps> = ({
   label,
   activeLabel,
-  hue = 210,
+  hue,
   showSparkle = false,
   size = 'md',
   className,
@@ -30,6 +30,13 @@ export const GlowButton: React.FC<GlowButtonProps> = ({
 }) => {
   const secondText = activeLabel || label;
   const longestText = secondText.length >= label.length ? secondText : label;
+
+  const customStyle: React.CSSProperties = {
+    ...(hue !== undefined
+      ? ({ '--uiv-highlight-hue': `${hue}deg` } as React.CSSProperties)
+      : {}),
+    ...style,
+  };
 
   const renderLetters = (text: string) =>
     Array.from(text).map((char, idx) => (
@@ -51,12 +58,7 @@ export const GlowButton: React.FC<GlowButtonProps> = ({
           size === 'sm' && 'uiv-glow-btn--sm',
           className
         )}
-        style={
-          {
-            '--uiv-highlight-hue': `${hue}deg`,
-            ...style,
-          } as React.CSSProperties
-        }
+        style={customStyle}
         {...props}
       >
         {showSparkle && (

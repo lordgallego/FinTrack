@@ -1701,7 +1701,6 @@ export function App() {
 
                   <GlowButton
                     size="sm"
-                    hue={195}
                     label="Add Card"
                     activeLabel="Opening..."
                     onClick={() => setIsAddAccountOpen(true)}

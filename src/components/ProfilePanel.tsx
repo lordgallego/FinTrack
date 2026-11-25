@@ -326,7 +326,6 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
               disabled={isSaving}
               label={isSaving ? 'Saving...' : 'Save Changes'}
               activeLabel="Saving..."
-              hue={155}
               size="sm"
             />
           </div>

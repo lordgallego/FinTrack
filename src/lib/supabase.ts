@@ -26,6 +26,15 @@ export interface AuthResult {
   requiresEmailConfirmation?: boolean;
 }
 
+// Canonical redirect origin (no trailing slash so it matches both exact origin and /** allowlists)
+function getAuthRedirectUrl(): string {
+  const configured = (import.meta.env.VITE_SITE_URL || '').trim().replace(/\/+$/, '');
+  if (configured && /^https?:\/\//i.test(configured)) {
+    return configured;
+  }
+  return window.location.origin.replace(/\/+$/, '');
+}
+
 // Sign Up with Email & Password (credentials hashed & managed securely inside Supabase auth.users)
 export async function signUpWithEmail(params: {
   email: string;
@@ -45,7 +54,7 @@ export async function signUpWithEmail(params: {
     email: cleanEmail,
     password: params.password,
     options: {
-      emailRedirectTo: `${window.location.origin}`,
+      emailRedirectTo: getAuthRedirectUrl(),
       data: {
         full_name: cleanName,
       },
@@ -91,8 +100,8 @@ export async function signInWithGoogle() {
     return { error: new Error('Supabase is not configured.'), demo: true };
   }
 
-  // Always redirect back to the current origin root so production URLs never bounce to a preview path
-  const redirectUrl = new URL('/', window.location.origin).toString();
+  // Always redirect back to the current origin so production URLs never bounce to a preview domain
+  const redirectUrl = getAuthRedirectUrl();
 
   return await supabase.auth.signInWithOAuth({
     provider: 'google',

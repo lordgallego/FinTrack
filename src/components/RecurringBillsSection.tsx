@@ -324,7 +324,6 @@ export const RecurringBillsSection: React.FC<RecurringBillsSectionProps> = ({
 
           <GlowButton
             size="sm"
-            hue={210}
             label={activeTab === 'income' ? 'Add Salary' : 'Add Bill'}
             activeLabel="Opening..."
             onClick={() => onAddNew(activeTab)}

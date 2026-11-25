@@ -10,6 +10,7 @@ import {
 } from '@/lib/recurringEngine';
 import { BankLogo } from './BankLogo';
 import { GlowButton } from '@/components/ui/GlowButton';
+import { RollingBalance } from '@/components/ui/RollingBalance';
 
 type SummaryPeriod = 'today' | 'week' | 'month' | 'last30' | 'year' | 'all' | 'custom';
 
@@ -172,7 +173,7 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
               {accounts.length === 1 ? 'Account' : 'Accounts'}
             </div>
             <div className="text-4xl sm:text-5xl font-black text-slate-900 dark:text-white font-mono tracking-tight">
-              {formatCurrency(totalBalance)}
+              <RollingBalance value={totalBalance} />
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 pt-0.5">
               {accountSummary}
@@ -183,20 +184,17 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
             <GlowButton
               label="Payroll Calc"
               activeLabel="Opening..."
-              hue={265}
               showSparkle
               onClick={onOpenSalaryCalculator}
             />
             <GlowButton
               label="Log Salary"
               activeLabel="Logging..."
-              hue={155}
               onClick={onOpenSalaryModal}
             />
             <GlowButton
               label="Add Entry"
               activeLabel="Opening..."
-              hue={210}
               onClick={onOpenAddModal}
             />
           </div>
