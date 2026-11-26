@@ -26,6 +26,7 @@ import { CubeLoader } from './components/ui/CubeLoader';
 import { BankLogo } from './components/BankLogo';
 import { LoginPage } from './components/LoginPage';
 import { SignUpPage } from './components/SignUpPage';
+import { FeaturesAssessmentPage } from './components/FeaturesAssessmentPage';
 import {
   Account,
   Transaction,
@@ -247,7 +248,13 @@ function mapDbRecurring(r: any): RecurringItem {
   };
 }
 
+function isFeaturesPathname(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/features';
+}
+
 export function App() {
+  const [isFeaturesRoute, setIsFeaturesRoute] = useState<boolean>(() => isFeaturesPathname());
   const [isLoadingAuth, setIsLoadingAuth] = useState(true);
   const [authView, setAuthView] = useState<'login' | 'signup'>('login');
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -334,6 +341,13 @@ export function App() {
   useEffect(() => {
     applyThemeToDocument(themeMode, themePalette);
   }, [themeMode, themePalette]);
+
+  // Keep direct-URL /features route in sync with browser history navigation
+  useEffect(() => {
+    const handlePopState = () => setIsFeaturesRoute(isFeaturesPathname());
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   // Quick toggle light/dark mode and persist to Supabase profile if signed in
   const handleToggleThemeMode = async () => {
@@ -2882,6 +2896,19 @@ export function App() {
     ? activeUnSnoozedPending
     : allPendingOccurrences;
 
+  if (isFeaturesRoute) {
+    return (
+      <FeaturesAssessmentPage
+        themeMode={themeMode}
+        onToggleThemeMode={handleToggleThemeMode}
+        onExitToApp={() => {
+          window.history.pushState({}, '', '/');
+          setIsFeaturesRoute(false);
+        }}
+      />
+    );
+  }
+
   if (isLoadingAuth) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center">
@@ -2911,7 +2938,7 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col antialiased transition-colors duration-200">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col antialiased transition-colors duration-200">
       {/* Toast positioned cleanly above the floating tab bar */}
       {toastMessage && (
         <div className="fixed bottom-24 right-6 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 font-semibold text-xs shadow-2xl border border-white/10 dark:border-slate-200 animate-in slide-in-from-bottom duration-200">

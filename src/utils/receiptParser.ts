@@ -8,6 +8,7 @@ export interface ParsedReceiptData {
   payment_method: string | null;
   notes: string;
   is_receipt: boolean;
+  rawText?: string;
 }
 
 const MONTH_MAP: Record<string, number> = {
@@ -37,22 +38,26 @@ const MONTH_MAP: Record<string, number> = {
   december: 12,
 };
 
-// Lines containing these terms are explicitly ignored when searching for the final paid amount
-const IGNORE_AMOUNT_LINE_RE =
-  /\b(balance|available|remaining|change|sukli|cash\s*tendered|amount\s*tendered|tendered|vatable|vat[\s-]*sales|vat[\s-]*exempt|vat[\s-]*zero|12%\s*vat|vat\s*amount|vat\b|tin\b|min\b|ptu\b|serial|or\s*#|or\s*no|si\s*#|si\s*no|ref\.?\s*(?:no|num|#|:)?|reference|trace|approval|auth\s*code|account\s*(?:no|number)|acct\s*no|mobile|phone|contact|order\s*id|transaction\s*id|txn\s*id|invoice\s*no|receipt\s*no|points|reward|voucher|promo|coins|discount|sc\s*disc|pwd\s*disc)\b/i;
+// Lines that are strictly non-total metadata (balances, change, VAT breakdown, IDs, discounts)
+const HARD_IGNORE_LINE_RE =
+  /\b(available\s*balance|new\s*balance|ending\s*balance|remaining\s*balance|current\s*balance|wallet\s*balance|balance|available|remaining|change|sukli|cash\s*tendered|amount\s*tendered|tendered|vatable|vat[\s-]*sales|vat[\s-]*exempt|vat[\s-]*zero|zero[\s-]*rated|12%\s*vat|vat\s*amount|tin\b|min\b|ptu\b|serial|or\s*#|or\s*no\.?|si\s*#|si\s*no\.?|trace\s*(?:no|num|#)?|approval|auth\s*code|account\s*(?:no|number)|acct\s*no|mobile|phone|contact|order\s*id|transaction\s*id|txn\s*id|invoice\s*no|receipt\s*no|points|reward|voucher|promo|coins|sc\s*disc|pwd\s*disc)\b/i;
+
+// Reference / discount lines that should be ignored ONLY when the line is NOT a Total line
+const SOFT_IGNORE_LINE_RE =
+  /\b(ref\.?\s*(?:no|num|#|:)|reference\s*(?:no|num|number|#|:)|discount|savings|vat)\b/i;
 
 // High-priority total keywords (e-wallets, digital checkout & paper receipts)
 const PRIMARY_TOTAL_LINE_RE =
-  /\b(grand\s*total|total\s*amount\s*due|total\s*amount\s*paid|total\s*amount|amount\s*due|amount\s*paid|you\s*paid|payment\s*amount|transfer\s*amount|order\s*total|net\s*payable|net\s*total|total\s*payment|total\s*payable|amount\s*to\s*pay|pay\s*total|successfully\s*paid|total\s*due|total\s*bill)\b/i;
+  /\b(grand\s*total|total\s*amount\s*due|total\s*amount\s*paid|total\s*amount|amount\s*due|amount\s*paid|you\s*paid|payment\s*amount|transfer\s*amount|order\s*total|net\s*payable|net\s*total|total\s*payment|total\s*payable|amount\s*to\s*pay|pay\s*total|successfully\s*paid|total\s*due|total\s*bill|total\s*price|bill\s*amount|total\s*sent|sent\s*amount|paid\s*amount)\b/i;
 
-// Secondary total keywords (exclude subtotal / VAT / item count lines)
-const SECONDARY_TOTAL_LINE_RE = /\b(total|amount)\b/i;
+// Secondary total keywords (exclude subtotal / item count / fee-only lines)
+const SECONDARY_TOTAL_LINE_RE = /\b(total|amount|payable|paid)\b/i;
 const SUBTOTAL_OR_NOISE_RE =
-  /\b(sub[\s-]*total|subtotal|item|items|qty|quantity|discount|saving|savings|delivery\s*fee|shipping\s*fee|service\s*fee|convenience\s*fee|fee)\b/i;
+  /\b(sub[\s-]*total|subtotal|item\s*count|total\s*items?|qty|quantity|discount|saving|savings|delivery\s*fee|shipping\s*fee|service\s*fee|convenience\s*fee|transaction\s*fee|transfer\s*fee|admin\s*fee|processing\s*fee|service\s*charge|handling\s*fee)\b/i;
 
 // Keywords that confirm the image is actually a receipt / e-wallet payment screen
 const RECEIPT_SIGNAL_RE =
-  /\b(total|amount|paid|payment|receipt|invoice|gcash|maya|paymaya|grab|grabfood|foodpanda|shopee|lazada|gotyme|maribank|seabank|landbank|bdo|bpi|unionbank|metrobank|transfer|express\s*send|successfully|merchant|biller|subtotal|vatable|vat|php|peso|change|tendered|ref\s*no|reference|order\s*id|transaction|cashier|official\s*receipt|sales\s*invoice)\b|₱/i;
+  /\b(total|amount|paid|payment|receipt|invoice|gcash|maya|paymaya|grab|grabfood|foodpanda|shopee|lazada|gotyme|maribank|seabank|landbank|bdo|bpi|unionbank|metrobank|transfer|express\s*send|send\s*money|pay\s*bills|paid\s*to|sent\s*to|instapay|pesonet|successfully|merchant|biller|subtotal|vatable|vat|php|peso|change|tendered|ref\s*no|reference|order\s*id|transaction|cashier|official\s*receipt|sales\s*invoice|bir|pos)\b|₱/i;
 
 // Known Philippine payment methods (order matters: check GCash before generic Cash!)
 const PAYMENT_METHOD_RULES: Array<[RegExp, string]> = [
@@ -175,6 +180,9 @@ const CATEGORY_KEYWORDS: Array<[ExpenseCategory, RegExp]> = [
 const HEADER_NOISE_RE =
   /^(gcash|g-?cash|maya|paymaya|gotyme|maribank|seabank|landbank|bdo|bpi|unionbank|metrobank|official\s*receipt|sales\s*invoice|acknowledgement|receipt|transaction\s*details|payment\s*details|payment\s*successful|transfer\s*successful|successfully\s*paid|express\s*send|send\s*money|pay\s*bills|pay\s*qr|order\s*summary|order\s*details|e-?receipt|digital\s*receipt|thank\s*you|welcome|vat\s*reg|tin\b|min\b|ptu\b|pos\b|date|time|\d{1,2}:\d{2}\s*(am|pm)?|lte|5g|4g|wifi)$/i;
 
+const MONTH_NAME_RE =
+  /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
+
 function getDefaultToday(): string {
   const now = new Date();
   const y = now.getFullYear();
@@ -200,32 +208,99 @@ interface AmountCandidate {
 }
 
 /**
- * Extracts plausible monetary amounts from a single line of OCR text.
- * Handles Tesseract's common misreads of ₱ (P, PHP, Php, E, £, €, F, R) while rejecting
- * phone numbers, reference IDs (10+ digits), dates, times, and percentages.
+ * Checks whether a line represents an explicit VAT/total inclusive label like
+ * "TOTAL (VAT INCLUSIVE) 485.00" or "Amount Due (Incl. VAT)" so we NEVER discard it.
  */
-function extractAmountsFromLine(line: string): AmountCandidate[] {
-  // Remove obvious long digit sequences (10+ digits: ref numbers, mobile numbers, MIN, barcodes)
-  // and date/time patterns so they never pollute amount parsing
-  const sanitized = line
+function isTotalLineWithAllowedQualifier(line: string): boolean {
+  if (PRIMARY_TOTAL_LINE_RE.test(line)) return true;
+  if (SECONDARY_TOTAL_LINE_RE.test(line) && !SUBTOTAL_OR_NOISE_RE.test(line)) {
+    if (/\b(incl\.?|inclusive|grand|net|final)\b/i.test(line)) return true;
+  }
+  return false;
+}
+
+/**
+ * Returns true if a line should be ignored during general (non-total) amount scans.
+ */
+function isIgnoredAmountLine(line: string): boolean {
+  if (HARD_IGNORE_LINE_RE.test(line)) return true;
+  if (SOFT_IGNORE_LINE_RE.test(line) && !isTotalLineWithAllowedQualifier(line)) return true;
+  return false;
+}
+
+/**
+ * Strips trailing metadata segments (Ref No, Available Balance, Change, OR#) that OCR
+ * occasionally merges onto the same row as a Total line in two-column digital receipts.
+ */
+function stripInlineNoiseOnTotalLine(line: string): string {
+  return line
+    .replace(/\b(?:ref\.?\s*(?:no|num|#|:)?|reference\s*(?:no|num|#|:)?|or\s*#|si\s*#|txn\s*id|order\s*id)\b.*$/i, ' ')
+    .replace(/\b(?:available\s*balance|new\s*balance|ending\s*balance|change|sukli|cash\s*tendered)\b.*$/i, ' ')
+    .trim();
+}
+
+/**
+ * Normalizes common Tesseract OCR formatting glitches inside monetary tokens:
+ * - Spaces around thousands commas: "1, 250.00" -> "1,250.00"
+ * - Spaces around decimal points: "485 . 00" / "485. 00" -> "485.00"
+ * - Decimal dot misread as comma: "485,00" or "1,250,00" -> "485.00" / "1,250.00"
+ * - Zero misread as letter O in decimal digits: "485.OO" / "485.0O" -> "485.00"
+ * - Space as thousands separator before decimal: "1 250.00" -> "1,250.00"
+ */
+function normalizeOcrNumericNoise(line: string): string {
+  let out = line;
+
+  // Fix O/o misread as 0 inside obvious decimal endings (e.g. ".OO", ".0O", ".O0", "5O.00")
+  out = out.replace(/(\d)\s*\.\s*([0oO])([0oO])(?!\w)/g, '$1.00');
+  out = out.replace(/(\d)\s*\.\s*(\d)[oO](?!\w)/g, '$1.$20');
+  out = out.replace(/(\d)\s*\.\s*[oO](\d)(?!\w)/g, '$1.0$2');
+  out = out.replace(/(\d)[oO](?=\.\d{2}\b)/g, '$10');
+
+  // Remove spaces around commas between thousands groups (repeat once for millions like "1, 250, 000")
+  out = out.replace(/(\d)\s*,\s*(\d{3})(?!\d)/g, '$1,$2');
+  out = out.replace(/(\d)\s*,\s*(\d{3})(?!\d)/g, '$1,$2');
+
+  // Remove spaces around decimal point when followed by 2 cents digits
+  out = out.replace(/(\d)\s*\.\s*(\d{2})(?!\d)/g, '$1.$2');
+
+  // Fix decimal dot misread as comma: "485,00" or "1,250,00" -> "485.00" / "1,250.00"
+  out = out.replace(/(\d),(\d{2})(?!\d)/g, '$1.$2');
+
+  // Fix single space used instead of thousands comma when followed by a valid decimal: "1 250.00" -> "1,250.00"
+  out = out.replace(/(?<![\d.,])(\d{1,3}) (\d{3}\.\d{2})(?!\d)/g, '$1,$2');
+
+  return out;
+}
+
+/**
+ * Extracts plausible monetary amounts from a single line of OCR text.
+ * Handles Tesseract's common misreads of ₱ (P, PHP, Php, E, £, €, ¥, F, R, B, P=)
+ * while rejecting phone numbers, reference IDs (10+ digits), dates, times, and percentages.
+ */
+function extractAmountsFromLine(
+  line: string,
+  options: { allowPlainInteger?: boolean } = {}
+): AmountCandidate[] {
+  const { allowPlainInteger = false } = options;
+
+  // Remove obvious long digit sequences (10+ digits: ref numbers, mobile numbers, MIN, barcodes),
+  // dates, times, and percentages before normalizing monetary numbers
+  const preCleaned = line
     .replace(/\b\d{10,}\b/g, ' ')
     .replace(/\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/g, ' ')
     .replace(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g, ' ')
     .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:am|pm)?\b/gi, ' ')
     .replace(/\b\d+(?:\.\d+)?\s*%/g, ' ');
 
+  const sanitized = normalizeOcrNumericNoise(preCleaned);
+  const lineHasMonthName = MONTH_NAME_RE.test(sanitized);
+
   const results: AmountCandidate[] = [];
 
   // 1. Decimal currency amounts (highest precision): optional currency symbol/misread + digits + .dd
-  // Examples: ₱1,250.00 | PHP 485.50 | P365.50 | E 899.50 | -₱ 120.00 | 1,250.00
-  const decimalRe =
-    /(?:(?<prefix>(?:php|phP|Php|₱|£|€|¥|[PEFRB])(?:\s*\.?\s*)?)-?\s*|-?\s*(?<prefix2>(?:php|phP|Php|₱|£|€|¥|[PEFRB])(?:\s*\.?\s*)?)?)(\d{1,3}(?:,\d{3})+|\d{1,7})\.(\d{2})\b/gi;
-
-  // Simpler, cross-browser-safe regex without named groups
+  // Examples: ₱1,250.00 | PHP 485.50 | P365.50 | B485.00 | E 899.50 | -₱ 120.00 | P=450.00 | 1,250.00
   const safeDecimalRe =
-    /(?:(?:php|₱|£|€|¥)\s*|-?\s*(?:php|₱|£|€|¥)\s*|(?<![a-z])[PEFR]\s*\.?\s*)?(\d{1,3}(?:,\d{3})+|\d{1,7})\.(\d{2})(?!\d)/gi;
-
-  void decimalRe;
+    /(?:(?:-?\s*)?(?:php|phP|Php|₱|£|€|¥|\$)\s*=?\s*|(?<![a-zA-Z])[PEFRB]\s*[.=]?\s*-?\s*)?(\d{1,3}(?:,\d{3})+|\d{1,7})\.(\d{2})(?!\d)/gi;
 
   let m: RegExpExecArray | null;
   while ((m = safeDecimalRe.exec(sanitized)) !== null) {
@@ -237,22 +312,43 @@ function extractAmountsFromLine(line: string): AmountCandidate[] {
     const val = parseFloat(`${intPart}.${decPart}`);
     if (!Number.isFinite(val) || val <= 0 || val > 10_000_000) continue;
 
-    const hasCurrencyPrefix = /^(?:-?\s*)?(?:php|₱|£|€|¥|[PEFR]\b|[PEFR](?=\d))/i.test(
-      fullMatch.trim()
-    );
+    const hasCurrencyPrefix =
+      /^(?:-?\s*)?(?:php|₱|£|€|¥|\$|[PEFRB](?:\s*[.=]?\s*(?=\d|-)))/i.test(fullMatch.trim());
     results.push({ value: Math.round(val * 100) / 100, hasDecimal: true, hasCurrencyPrefix });
   }
 
-  // 2. Integer amounts ONLY when accompanied by an explicit currency prefix (e.g. "PHP 500", "₱1,200", "P 350")
+  // 2. Integer amounts accompanied by an explicit currency prefix (with or without space!)
+  // Examples: "PHP 500", "PHP1,250", "₱1,200", "₱ 500", "P500", "P 350", "-₱450"
   if (results.length === 0) {
     const prefixedIntRe =
-      /(?:(?:php|₱|£|€|¥)\s*|(?<![a-z])[PE]\s+)(\d{1,3}(?:,\d{3})+|\d{1,6})(?!\.\d|\d)/gi;
+      /(?:(?:-?\s*)?(?:php|₱|£|€|¥|\$)\s*=?\s*|(?<![a-zA-Z])[PE]\s*=?\s*-?\s*)(\d{1,3}(?:,\d{3})+|\d{1,7})(?!\.\d|\d)/gi;
     while ((m = prefixedIntRe.exec(sanitized)) !== null) {
+      const fullMatch = m[0].trim();
+      // Require at least one actual currency indicator in the match
+      if (!/^(?:-?\s*)?(?:php|₱|£|€|¥|\$|[PE])/i.test(fullMatch)) continue;
+
       const intPart = m[1].replace(/,/g, '');
       if (intPart.length >= 10) continue;
       const val = parseFloat(intPart);
       if (!Number.isFinite(val) || val <= 0 || val > 10_000_000) continue;
+      if (lineHasMonthName && val >= 2000 && val <= 2099) continue;
+
       results.push({ value: val, hasDecimal: false, hasCurrencyPrefix: true });
+    }
+  }
+
+  // 3. Plain integers allowed ONLY on explicit Total / Amount lines (e.g. "TOTAL  500", "Amount Paid: 1,250")
+  if (results.length === 0 && allowPlainInteger) {
+    // Strip item quantity tokens like "2x" or "3 pcs" before grabbing plain integer totals
+    const withoutQty = sanitized.replace(/\b\d{1,3}\s*(?:x|pcs?|items?|qty)\b/gi, ' ');
+    const plainIntRe = /(?<![a-zA-Z0-9.,])(\d{1,3}(?:,\d{3})+|\d{1,7})(?![a-zA-Z0-9.,])/g;
+    while ((m = plainIntRe.exec(withoutQty)) !== null) {
+      const intPart = m[1].replace(/,/g, '');
+      if (intPart.length >= 9) continue;
+      const val = parseFloat(intPart);
+      if (!Number.isFinite(val) || val <= 0 || val > 10_000_000) continue;
+      if (lineHasMonthName && val >= 2000 && val <= 2099) continue;
+      results.push({ value: val, hasDecimal: false, hasCurrencyPrefix: false });
     }
   }
 
@@ -272,58 +368,98 @@ function pickBestCandidate(candidates: AmountCandidate[]): AmountCandidate | nul
 
 function extractBestAmount(lines: string[]): number {
   // Tier 1: Explicit Grand Total / Amount Due / You Paid / Payment Amount / Transfer Amount
-  // Check same line first, then immediately following line (digital wallets often stack label -> big amount),
-  // then immediately preceding line (some wallets put big "-₱450.00" right above "Payment Successful")
+  // Never discard these lines for "(VAT Inclusive)" or inline "Ref No."!
+  // Check same line first, then next 1–2 lines (digital wallets often place a subtitle or blank line
+  // between "Total Amount" and "₱1,250.00"), then immediately preceding line.
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (IGNORE_AMOUNT_LINE_RE.test(line)) continue;
     if (!PRIMARY_TOTAL_LINE_RE.test(line)) continue;
-
-    const sameLine = pickBestCandidate(extractAmountsFromLine(line));
-    if (sameLine) return sameLine.value;
-
-    if (i + 1 < lines.length && !IGNORE_AMOUNT_LINE_RE.test(lines[i + 1])) {
-      const nextLine = pickBestCandidate(extractAmountsFromLine(lines[i + 1]));
-      if (nextLine) return nextLine.value;
+    // Still skip explicit "Cash Tendered / Amount Tendered"
+    if (/\b(tendered|available\s*balance|remaining\s*balance|new\s*balance)\b/i.test(line)) {
+      continue;
     }
 
-    if (i - 1 >= 0 && !IGNORE_AMOUNT_LINE_RE.test(lines[i - 1])) {
-      const prevLine = pickBestCandidate(extractAmountsFromLine(lines[i - 1]));
+    const cleanedLine = stripInlineNoiseOnTotalLine(line);
+    const sameLine = pickBestCandidate(
+      extractAmountsFromLine(cleanedLine, { allowPlainInteger: true })
+    );
+    if (sameLine) return sameLine.value;
+
+    // Look ahead up to 2 lines (stop if we hit a hard-ignored line like Balance / Change / Ref ID)
+    for (let offset = 1; offset <= 2; offset++) {
+      const idx = i + offset;
+      if (idx >= lines.length) break;
+      const candidateLine = lines[idx];
+      if (HARD_IGNORE_LINE_RE.test(candidateLine)) break;
+      const nextCand = pickBestCandidate(
+        extractAmountsFromLine(candidateLine, { allowPlainInteger: true })
+      );
+      if (nextCand) return nextCand.value;
+    }
+
+    if (i - 1 >= 0 && !HARD_IGNORE_LINE_RE.test(lines[i - 1])) {
+      const prevLine = pickBestCandidate(
+        extractAmountsFromLine(lines[i - 1], { allowPlainInteger: false })
+      );
       if (prevLine && (prevLine.hasCurrencyPrefix || prevLine.hasDecimal)) {
         return prevLine.value;
       }
     }
   }
 
-  // Tier 2: Standalone "Total" or "Amount" lines (skipping Subtotal, VAT, Balance, etc.)
-  // Scan bottom-up because the final Total usually appears below intermediate totals
+  // Tier 2: Standalone "Total" / "Amount" / "Payable" / "Paid" lines (skipping Subtotal, Fees, Balance)
+  // Scan bottom-up because the final Total usually appears below intermediate totals.
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
-    if (IGNORE_AMOUNT_LINE_RE.test(line) || SUBTOTAL_OR_NOISE_RE.test(line)) continue;
+    if (SUBTOTAL_OR_NOISE_RE.test(line)) continue;
+    if (HARD_IGNORE_LINE_RE.test(line)) continue;
     if (!SECONDARY_TOTAL_LINE_RE.test(line)) continue;
 
-    const sameLine = pickBestCandidate(extractAmountsFromLine(line));
+    const cleanedLine = stripInlineNoiseOnTotalLine(line);
+    const sameLine = pickBestCandidate(
+      extractAmountsFromLine(cleanedLine, { allowPlainInteger: true })
+    );
     if (sameLine) return sameLine.value;
 
-    if (i + 1 < lines.length && !IGNORE_AMOUNT_LINE_RE.test(lines[i + 1])) {
-      const nextLine = pickBestCandidate(extractAmountsFromLine(lines[i + 1]));
-      if (nextLine) return nextLine.value;
+    for (let offset = 1; offset <= 2; offset++) {
+      const idx = i + offset;
+      if (idx >= lines.length) break;
+      const candidateLine = lines[idx];
+      if (HARD_IGNORE_LINE_RE.test(candidateLine) || SUBTOTAL_OR_NOISE_RE.test(candidateLine)) {
+        break;
+      }
+      const nextCand = pickBestCandidate(
+        extractAmountsFromLine(candidateLine, { allowPlainInteger: true })
+      );
+      if (nextCand) return nextCand.value;
+    }
+
+    if (i - 1 >= 0 && !HARD_IGNORE_LINE_RE.test(lines[i - 1])) {
+      const prevCand = pickBestCandidate(
+        extractAmountsFromLine(lines[i - 1], { allowPlainInteger: false })
+      );
+      if (prevCand && (prevCand.hasCurrencyPrefix || prevCand.hasDecimal)) {
+        return prevCand.value;
+      }
     }
   }
 
-  // Tier 3: Prominent currency-prefixed decimal amounts on clean lines (e.g. GCash / Maya hero "-₱550.00")
+  // Tier 3–5: Scan all clean lines for currency-prefixed decimals, any decimals, or currency-prefixed integers
   const prefixedDecimals: number[] = [];
   const allCleanDecimals: number[] = [];
+  const prefixedIntegers: number[] = [];
 
   for (const line of lines) {
-    if (IGNORE_AMOUNT_LINE_RE.test(line)) continue;
-    const cands = extractAmountsFromLine(line);
+    if (isIgnoredAmountLine(line)) continue;
+    const cands = extractAmountsFromLine(line, { allowPlainInteger: false });
     for (const c of cands) {
       if (c.hasDecimal) {
         allCleanDecimals.push(c.value);
         if (c.hasCurrencyPrefix) {
           prefixedDecimals.push(c.value);
         }
+      } else if (c.hasCurrencyPrefix) {
+        prefixedIntegers.push(c.value);
       }
     }
   }
@@ -332,9 +468,13 @@ function extractBestAmount(lines: string[]): number {
     return Math.max(...prefixedDecimals);
   }
 
-  // Tier 4: Fallback to largest clean decimal amount (e.g., if "Total" text was partially cut off)
   if (allCleanDecimals.length > 0) {
     return Math.max(...allCleanDecimals);
+  }
+
+  // Tier 5: Currency-prefixed integer amounts (e.g. GCash / Maya "₱500" or "PHP 1,250" without decimals)
+  if (prefixedIntegers.length > 0) {
+    return Math.max(...prefixedIntegers);
   }
 
   return 0;
@@ -416,7 +556,7 @@ function isPlausibleMerchantLine(line: string): boolean {
   const cleaned = cleanMerchantCandidate(line);
   if (cleaned.length < 2 || cleaned.length > 70) return false;
   if (HEADER_NOISE_RE.test(cleaned)) return false;
-  if (IGNORE_AMOUNT_LINE_RE.test(cleaned)) return false;
+  if (HARD_IGNORE_LINE_RE.test(cleaned)) return false;
   // Reject lines that are mostly digits / symbols / phone numbers / amounts
   const letterCount = (cleaned.match(/[a-zA-Z]/g) || []).length;
   if (letterCount < 2) return false;
@@ -427,7 +567,7 @@ function isPlausibleMerchantLine(line: string): boolean {
 function extractMerchant(lines: string[], rawText: string): string {
   // 1. Explicit labeled merchant/recipient line: "Paid to: Jollibee", "Merchant: ...", "Recipient\nSM Supermarket"
   const labelRe =
-    /^(?:paid\s*to|pay\s*to|sent\s*to|send\s*to|merchant(?:\s*name)?|recipient(?:\s*name)?|shop(?:\s*name)?|store(?:\s*name)?|biller(?:\s*name)?|restaurant|vendor)\s*[:\-]?\s*(.*)$/i;
+    /^(?:paid\s*to|pay\s*to|sent\s*to|send\s*to|merchant(?:\s*name)?|recipient(?:\s*name)?|shop(?:\s*name)?|store(?:\s*name)?|biller(?:\s*name)?|restaurant|vendor)(?:\s*[:\-]\s*|\s+|$)(.*)$/i;
 
   for (let i = 0; i < lines.length; i++) {
     const match = lines[i].match(labelRe);
@@ -482,7 +622,7 @@ function extractItemNotes(lines: string[], merchant: string): string {
   for (const line of lines) {
     if (itemSnippets.length >= 4) break;
     if (
-      IGNORE_AMOUNT_LINE_RE.test(line) ||
+      isIgnoredAmountLine(line) ||
       PRIMARY_TOTAL_LINE_RE.test(line) ||
       SECONDARY_TOTAL_LINE_RE.test(line) ||
       SUBTOTAL_OR_NOISE_RE.test(line) ||
@@ -526,6 +666,7 @@ export function parsePhilippineReceipt(
     .map((l) => l.replace(/\s+/g, ' ').trim())
     .filter((l) => l.length > 0);
 
+  const trimmedRaw = lines.join('\n').slice(0, 2000);
   const alphaNumCount = (normalized.match(/[A-Za-z0-9]/g) || []).length;
   const hasReceiptKeyword = RECEIPT_SIGNAL_RE.test(normalized);
   const amount = extractBestAmount(lines);
@@ -541,6 +682,7 @@ export function parsePhilippineReceipt(
       payment_method: null,
       notes: '',
       is_receipt: false,
+      rawText: trimmedRaw,
     };
   }
 
@@ -558,5 +700,6 @@ export function parsePhilippineReceipt(
     payment_method,
     notes,
     is_receipt: true,
+    rawText: trimmedRaw,
   };
 }

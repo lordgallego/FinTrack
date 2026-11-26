@@ -75,11 +75,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-between relative overflow-hidden">
-      <div className="absolute top-[-10%] left-[-10%] w-[500px] h-[500px] bg-accent/10 rounded-full blur-[120px] pointer-events-none" />
+    <div className="min-h-screen w-full max-w-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-between relative overflow-x-clip overflow-y-auto">
+      <div className="absolute top-[-10%] left-[-10%] w-72 h-72 sm:w-[500px] sm:h-[500px] bg-accent/10 rounded-full blur-[120px] pointer-events-none" />
 
       {/* Minimal Header */}
-      <header className="max-w-7xl w-full mx-auto px-6 py-6 flex items-center justify-between relative z-10">
+      <header className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 flex items-center justify-between relative z-10">
         <div className="flex items-center gap-2.5">
           <img
             src="/gastotaka-logo.png"
@@ -106,8 +106,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       </header>
 
       {/* Main Sign-In Card */}
-      <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-8 flex flex-col items-center justify-center relative z-10">
-        <div className="w-full max-w-md p-8 sm:p-10 rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900/85 shadow-xl dark:shadow-2xl relative">
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col items-center justify-center relative z-10">
+        <div className="w-full max-w-md p-6 sm:p-10 rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900/85 shadow-xl dark:shadow-2xl relative">
           <div className="w-14 h-14 rounded-2xl overflow-hidden mx-auto mb-5 shadow-md ring-1 ring-slate-200 dark:ring-white/10">
             <img
               src="/gastotaka-logo.png"

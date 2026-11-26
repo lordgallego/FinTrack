@@ -4,9 +4,10 @@ import { ParsedReceiptData, parsePhilippineReceipt } from '@/utils/receiptParser
 export type ReceiptScanData = ParsedReceiptData;
 
 export interface PreprocessedReceiptImage {
-  ocrDataUrl: string;
+  ocrInput: string | Blob;
   previewUrl: string;
   wasDarkMode: boolean;
+  usedRawFallback: boolean;
   width: number;
   height: number;
   originalSizeKB: number;
@@ -20,29 +21,48 @@ export interface OcrProgressUpdate {
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
   'image/jpg',
+  'image/pjpeg',
   'image/png',
+  'image/x-png',
   'image/webp',
   'image/heic',
   'image/heif',
+  'image/bmp',
+  'image/gif',
 ]);
 
-const ALLOWED_EXTENSIONS = /\.(jpe?g|png|webp|heic|heif)$/i;
+const ALLOWED_EXTENSIONS = /\.(jpe?g|png|webp|heic|heif|bmp|gif)$/i;
 const MAX_ORIGINAL_BYTES = 20 * 1024 * 1024; // 20 MB guard
 const MAX_OCR_WIDTH = 1600;
+const MAX_OCR_HEIGHT = 2400;
+const MAX_CANVAS_PIXELS = 3_840_000; // Safe below iOS/Android canvas RAM limits
+const SMALL_IMAGE_UPSCALE_THRESHOLD = 900;
+const OCR_BORDER_PADDING = 16;
 const MAX_PREVIEW_SIDE = 640;
 const CONTRAST_FACTOR = 1.35;
 
 export function validateReceiptFile(file: File): string | null {
   if (!file) return 'No file selected.';
   const mime = (file.type || '').toLowerCase();
-  const nameMatches = ALLOWED_EXTENSIONS.test(file.name || '');
+  const name = file.name || '';
+  const nameMatches = ALLOWED_EXTENSIONS.test(name);
 
-  if (mime === 'image/svg+xml' || /\.svg$/i.test(file.name || '')) {
-    return 'SVG files are not supported. Please choose a JPG, PNG, WebP, or HEIC photo.';
+  if (mime === 'image/svg+xml' || /\.svg$/i.test(name)) {
+    return 'SVG files are not supported. Please choose a JPG, PNG, or WebP receipt image.';
   }
 
-  if (!ALLOWED_MIME_TYPES.has(mime) && !nameMatches) {
-    return 'Unsupported file type. Please choose a JPG, PNG, WebP, or HEIC receipt photo.';
+  // Some mobile pickers (Android Photo Picker / gallery intents) return empty MIME or
+  // application/octet-stream with a numeric filename; defer final verification to magic bytes.
+  const isGenericPickerMime = mime === '' || mime === 'application/octet-stream';
+  const isSupportedImageMime =
+    ALLOWED_MIME_TYPES.has(mime) || (mime.startsWith('image/') && mime !== 'image/svg+xml');
+
+  if (!isSupportedImageMime && !nameMatches && !isGenericPickerMime) {
+    return 'Unsupported file type. Please choose a JPG, PNG, or WebP receipt image.';
+  }
+
+  if (file.size === 0) {
+    return 'Selected file is empty. Please choose a valid receipt image.';
   }
 
   if (file.size > MAX_ORIGINAL_BYTES) {
@@ -52,18 +72,168 @@ export function validateReceiptFile(file: File): string | null {
   return null;
 }
 
+function sniffImageMime(bytes: Uint8Array): string | null {
+  if (bytes.length < 12) return null;
+
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return 'image/png';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  // GIF: GIF87a / GIF89a
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
+    return 'image/gif';
+  }
+  // BMP: BM
+  if (bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    return 'image/bmp';
+  }
+  // HEIC / HEIF / AVIF: ....ftyp
+  if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]).toLowerCase();
+    if (brand.startsWith('hei') || brand.startsWith('mif') || brand.startsWith('msf')) {
+      return 'image/heic';
+    }
+    if (brand === 'avif' || brand === 'avis') {
+      return 'image/avif';
+    }
+  }
+
+  return null;
+}
+
+function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string' && reader.result.length > 0) {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Could not read file data.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Could not read file data.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    img.decoding = 'async';
     img.onload = () => resolve(img);
-    img.onerror = () =>
-      reject(
-        new Error(
-          'Unable to open this image format in your browser. Please try a JPG, PNG, or WebP photo.'
-        )
-      );
+    img.onerror = () => reject(new Error('Image element decode failed.'));
     img.src = src;
   });
+}
+
+interface DecodedImageSource {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  cleanup: () => void;
+}
+
+/**
+ * Multi-stage mobile-resilient image decoder:
+ * 1. createImageBitmap(blob) — fast, handles EXIF orientation & avoids Android blob: URL quirks
+ * 2. createImageBitmap(blob, { resizeWidth: 1600 }) — handles huge 48MP mobile camera JPEGs safely
+ * 3. HTMLImageElement via URL.createObjectURL(blob)
+ * 4. HTMLImageElement via FileReader Data URL
+ */
+async function decodeImageResilient(blob: Blob): Promise<DecodedImageSource | null> {
+  // Stage 1: Native createImageBitmap (best on Android Chrome & modern iOS Safari)
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      if (bitmap.width > 0 && bitmap.height > 0) {
+        return {
+          source: bitmap,
+          width: bitmap.width,
+          height: bitmap.height,
+          cleanup: () => bitmap.close(),
+        };
+      }
+      bitmap.close();
+    } catch {
+      // Retry resized for ultra-high-megapixel mobile photos that exceed full-frame RAM
+      try {
+        const bitmap = await createImageBitmap(blob, { resizeWidth: MAX_OCR_WIDTH });
+        if (bitmap.width > 0 && bitmap.height > 0) {
+          return {
+            source: bitmap,
+            width: bitmap.width,
+            height: bitmap.height,
+            cleanup: () => bitmap.close(),
+          };
+        }
+        bitmap.close();
+      } catch {
+        // Fall through to Stage 2
+      }
+    }
+  }
+
+  // Stage 2: HTMLImageElement via object URL
+  let objectUrl = '';
+  try {
+    objectUrl = URL.createObjectURL(blob);
+    const img = await loadImageElement(objectUrl);
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (w > 0 && h > 0) {
+      return {
+        source: img,
+        width: w,
+        height: h,
+        cleanup: () => URL.revokeObjectURL(objectUrl),
+      };
+    }
+    URL.revokeObjectURL(objectUrl);
+  } catch {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+
+  // Stage 3: HTMLImageElement via FileReader Data URL (bypasses strict blob: quirks in WebViews/PWAs)
+  try {
+    const dataUrl = await readBlobAsDataUrl(blob);
+    const img = await loadImageElement(dataUrl);
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (w > 0 && h > 0) {
+      return {
+        source: img,
+        width: w,
+        height: h,
+        cleanup: () => {},
+      };
+    }
+  } catch {
+    // Fall through to Stage 4 raw Tesseract fallback
+  }
+
+  return null;
 }
 
 function clampByte(val: number): number {
@@ -72,12 +242,36 @@ function clampByte(val: number): number {
   return val | 0;
 }
 
+function computeTargetDimensions(naturalW: number, naturalH: number): {
+  targetW: number;
+  targetH: number;
+} {
+  let scale = 1;
+
+  // Gently upscale small cropped receipt screenshots so Tesseract reads decimal dots accurately
+  if (naturalW < SMALL_IMAGE_UPSCALE_THRESHOLD && naturalH < 1200) {
+    scale = Math.min(2, 1300 / naturalW, 1800 / naturalH);
+  }
+
+  // Clamp within mobile-safe max width, max height, and total pixel area
+  const widthCap = MAX_OCR_WIDTH / naturalW;
+  const heightCap = MAX_OCR_HEIGHT / naturalH;
+  const areaCap = Math.sqrt(MAX_CANVAS_PIXELS / (naturalW * naturalH));
+  scale = Math.min(scale, widthCap, heightCap, areaCap);
+
+  return {
+    targetW: Math.max(1, Math.round(naturalW * scale)),
+    targetH: Math.max(1, Math.round(naturalH * scale)),
+  };
+}
+
 /**
  * Preprocesses a receipt photo or e-wallet screenshot client-side on an HTML <canvas>:
- * 1. Resizes large images to max width 1600px (keeping aspect ratio).
- * 2. Detects dark-mode screenshots (average pixel luminance < 128) and inverts RGB
- *    so Tesseract always reads dark text on a light background.
- * 3. Converts to grayscale and applies a mild contrast boost to sharpen fonts & thermal print.
+ * 1. Detaches from transient mobile content:// streams by reading into an in-memory Blob & sniffing magic bytes.
+ * 2. Decodes via a 4-stage resilient pipeline (createImageBitmap -> object URL -> Data URL -> raw WASM fallback).
+ * 3. Resizes within mobile-safe canvas limits, upscaling small crops and adding white edge padding.
+ * 4. Detects dark-mode screenshots (average luminance < 128) and inverts RGB so Tesseract reads dark text on light.
+ * 5. Converts to grayscale and applies a mild contrast boost to sharpen digital fonts & thermal print.
  */
 export async function preprocessReceiptImage(file: File): Promise<PreprocessedReceiptImage> {
   const validationError = validateReceiptFile(file);
@@ -86,50 +280,107 @@ export async function preprocessReceiptImage(file: File): Promise<PreprocessedRe
   }
 
   const originalSizeKB = Math.max(1, Math.round(file.size / 1024));
-  const objectUrl = URL.createObjectURL(file);
+
+  // Read file into an in-memory Blob immediately so mobile content:// URIs never expire mid-decode
+  let memoryBlob: Blob = file;
+  let detectedMime = (file.type || '').toLowerCase();
+  try {
+    const buffer = await file.arrayBuffer();
+    const header = new Uint8Array(buffer, 0, Math.min(16, buffer.byteLength));
+    const sniffed = sniffImageMime(header);
+
+    // Reject files that had empty/octet-stream MIME and failed image magic-byte check
+    if (
+      !sniffed &&
+      (detectedMime === '' || detectedMime === 'application/octet-stream') &&
+      !ALLOWED_EXTENSIONS.test(file.name || '')
+    ) {
+      throw new Error(
+        'Unsupported file type. Please choose a JPG, PNG, or WebP receipt image.'
+      );
+    }
+
+    if (sniffed) {
+      detectedMime = sniffed;
+    }
+    memoryBlob = new Blob([buffer], { type: detectedMime || 'image/jpeg' });
+  } catch (err: any) {
+    if (err?.message?.includes('Unsupported file type')) {
+      throw err;
+    }
+    memoryBlob = file;
+  }
+
+  const decoded = await decodeImageResilient(memoryBlob);
+
+  // Stage 4 Fallback: If the mobile browser cannot decode into <canvas>, pass raw Blob straight to Tesseract WASM!
+  if (!decoded) {
+    return {
+      ocrInput: memoryBlob,
+      previewUrl: '',
+      wasDarkMode: false,
+      usedRawFallback: true,
+      width: 0,
+      height: 0,
+      originalSizeKB,
+    };
+  }
 
   try {
-    const img = await loadImageElement(objectUrl);
-
-    const naturalW = img.naturalWidth || img.width;
-    const naturalH = img.naturalHeight || img.height;
-    if (!naturalW || !naturalH) {
-      throw new Error('Could not read image dimensions.');
-    }
-
-    // 1. Resize to max width 1600px (keep aspect ratio; never upscale)
-    const scale = naturalW > MAX_OCR_WIDTH ? MAX_OCR_WIDTH / naturalW : 1;
-    const targetW = Math.max(1, Math.round(naturalW * scale));
-    const targetH = Math.max(1, Math.round(naturalH * scale));
+    const { targetW, targetH } = computeTargetDimensions(decoded.width, decoded.height);
+    const pad = OCR_BORDER_PADDING;
+    const canvasW = targetW + pad * 2;
+    const canvasH = targetH + pad * 2;
 
     const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
+    canvas.width = canvasW;
+    canvas.height = canvasH;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
-      throw new Error('Your browser could not prepare the receipt image.');
+      return {
+        ocrInput: memoryBlob,
+        previewUrl: '',
+        wasDarkMode: false,
+        usedRawFallback: true,
+        width: decoded.width,
+        height: decoded.height,
+        originalSizeKB,
+      };
     }
 
-    // Flatten transparency onto white before reading pixels
+    // Draw natural image first for clean thumbnail preview
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, targetW, targetH);
-    ctx.drawImage(img, 0, 0, targetW, targetH);
+    ctx.fillRect(0, 0, canvasW, canvasH);
+    ctx.drawImage(decoded.source, pad, pad, targetW, targetH);
 
-    // Create a clean natural thumbnail preview for the UI before grayscale/inversion
-    const previewScale = Math.min(1, MAX_PREVIEW_SIDE / Math.max(targetW, targetH));
-    const previewCanvas = document.createElement('canvas');
-    previewCanvas.width = Math.max(1, Math.round(targetW * previewScale));
-    previewCanvas.height = Math.max(1, Math.round(targetH * previewScale));
-    const previewCtx = previewCanvas.getContext('2d');
-    if (previewCtx) {
-      previewCtx.drawImage(canvas, 0, 0, previewCanvas.width, previewCanvas.height);
+    // Create a compact preview thumbnail before grayscale/inversion
+    let previewUrl = '';
+    try {
+      const previewScale = Math.min(1, MAX_PREVIEW_SIDE / Math.max(targetW, targetH));
+      const previewCanvas = document.createElement('canvas');
+      previewCanvas.width = Math.max(1, Math.round(targetW * previewScale));
+      previewCanvas.height = Math.max(1, Math.round(targetH * previewScale));
+      const previewCtx = previewCanvas.getContext('2d');
+      if (previewCtx) {
+        previewCtx.drawImage(
+          canvas,
+          pad,
+          pad,
+          targetW,
+          targetH,
+          0,
+          0,
+          previewCanvas.width,
+          previewCanvas.height
+        );
+        previewUrl = previewCanvas.toDataURL('image/jpeg', 0.78);
+      }
+    } catch {
+      previewUrl = '';
     }
-    const previewUrl = previewCtx
-      ? previewCanvas.toDataURL('image/jpeg', 0.78)
-      : canvas.toDataURL('image/jpeg', 0.78);
 
-    // 2. Measure average luminance to detect dark-mode screenshots
-    const imageData = ctx.getImageData(0, 0, targetW, targetH);
+    // Measure average luminance strictly over the receipt content region (excluding padding)
+    const imageData = ctx.getImageData(pad, pad, targetW, targetH);
     const data = imageData.data;
     const pixelCount = targetW * targetH;
 
@@ -140,7 +391,7 @@ export async function preprocessReceiptImage(file: File): Promise<PreprocessedRe
     const avgLuminance = pixelCount > 0 ? totalLuminance / pixelCount : 255;
     const wasDarkMode = avgLuminance < 128;
 
-    // 3. Invert dark-mode images, convert to grayscale, and apply mild contrast boost
+    // Invert dark-mode images, convert to grayscale, and apply mild contrast boost
     for (let i = 0; i < data.length; i += 4) {
       let r = data[i];
       let g = data[i + 1];
@@ -161,19 +412,33 @@ export async function preprocessReceiptImage(file: File): Promise<PreprocessedRe
       data[i + 3] = 255;
     }
 
-    ctx.putImageData(imageData, 0, 0);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvasW, canvasH);
+    ctx.putImageData(imageData, pad, pad);
     const ocrDataUrl = canvas.toDataURL('image/png');
 
     return {
-      ocrDataUrl,
+      ocrInput: ocrDataUrl,
       previewUrl,
       wasDarkMode,
+      usedRawFallback: false,
       width: targetW,
       height: targetH,
       originalSizeKB,
     };
+  } catch {
+    // Graceful fallback if mobile GPU/canvas memory is exhausted during getImageData/toDataURL
+    return {
+      ocrInput: memoryBlob,
+      previewUrl: '',
+      wasDarkMode: false,
+      usedRawFallback: true,
+      width: decoded.width,
+      height: decoded.height,
+      originalSizeKB,
+    };
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    decoded.cleanup();
   }
 }
 
@@ -182,12 +447,12 @@ export async function preprocessReceiptImage(file: File): Promise<PreprocessedRe
  * and clean AbortSignal cancellation. Zero API keys or backend requests!
  */
 export async function runLocalReceiptOcr(params: {
-  ocrDataUrl: string;
+  ocrInput: string | Blob;
   today: string;
   onProgress?: (update: OcrProgressUpdate) => void;
   signal?: AbortSignal;
 }): Promise<ReceiptScanData> {
-  const { ocrDataUrl, today, onProgress, signal } = params;
+  const { ocrInput, today, onProgress, signal } = params;
 
   const createAbortError = () => {
     const err = new Error('Scan cancelled.');
@@ -254,7 +519,7 @@ export async function runLocalReceiptOcr(params: {
 
     onProgress?.({ label: 'Reading receipt... 0%', percent: 35 });
 
-    const { data } = await worker.recognize(ocrDataUrl);
+    const { data } = await worker.recognize(ocrInput);
 
     if (aborted || signal?.aborted) {
       throw createAbortError();
@@ -262,9 +527,15 @@ export async function runLocalReceiptOcr(params: {
 
     onProgress?.({ label: 'Extracting details...', percent: 100 });
     return parsePhilippineReceipt(data.text || '', today);
-  } catch (err) {
+  } catch (err: any) {
     if (aborted || signal?.aborted) {
       throw createAbortError();
+    }
+    const rawMsg = String(err?.message || '');
+    if (/format|decode|image|leptonica|read/i.test(rawMsg)) {
+      throw new Error(
+        'Could not read this image file on your device. If it is an HEIC photo, try taking a screenshot or saving it as JPG/PNG.'
+      );
     }
     throw err;
   } finally {

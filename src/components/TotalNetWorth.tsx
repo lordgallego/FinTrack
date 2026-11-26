@@ -303,7 +303,7 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
         }`}
       >
         <div
-          className="absolute top-0 right-1/4 w-72 sm:w-96 h-72 sm:h-96 rounded-full blur-3xl pointer-events-none opacity-15 dark:opacity-20"
+          className="absolute top-0 right-1/4 w-56 sm:w-96 h-56 sm:h-96 rounded-full blur-3xl pointer-events-none opacity-15 dark:opacity-20"
           style={{
             backgroundColor: featuredBank ? featuredBank.color : 'rgb(var(--accent-rgb))',
           }}
@@ -517,7 +517,7 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
                         )}
                       </div>
 
-                      <div className="text-3xl sm:text-5xl font-black text-slate-900 dark:text-white font-mono tracking-tight">
+                      <div className="text-[clamp(1.65rem,7.2vw,2.25rem)] sm:text-5xl font-black text-slate-900 dark:text-white font-mono tracking-tight max-w-full overflow-hidden">
                         <RollingBalance value={displayedBalance} />
                       </div>
 
@@ -555,7 +555,7 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
                         Total Balance · {accounts.length}{' '}
                         {accounts.length === 1 ? 'Account' : 'Accounts'}
                       </div>
-                      <div className="text-3xl sm:text-5xl font-black text-slate-900 dark:text-white font-mono tracking-tight">
+                      <div className="text-[clamp(1.65rem,7.2vw,2.25rem)] sm:text-5xl font-black text-slate-900 dark:text-white font-mono tracking-tight max-w-full overflow-hidden">
                         <RollingBalance value={totalBalance} />
                       </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
