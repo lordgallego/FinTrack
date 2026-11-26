@@ -275,7 +275,8 @@ export function App() {
   const [addModalPreset, setAddModalPreset] = useState<{
     intent: TransactionIntent;
     category?: string;
-  }>({ intent: 'expense' });
+    openScanner?: boolean;
+  }>({ intent: 'expense', openScanner: false });
   const [isAddAccountOpen, setIsAddAccountOpen] = useState(false);
   const [isTelegramModalOpen, setIsTelegramModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
@@ -2866,8 +2867,12 @@ export function App() {
     setTransferModalState({ isOpen: true, mode, crossJointId });
   };
 
-  const openAddEntryModal = (intent: TransactionIntent = 'expense', category?: string) => {
-    setAddModalPreset({ intent, category });
+  const openAddEntryModal = (
+    intent: TransactionIntent = 'expense',
+    category?: string,
+    openScanner = false
+  ) => {
+    setAddModalPreset({ intent, category, openScanner });
     setIsAddModalOpen(true);
   };
 
@@ -3023,6 +3028,7 @@ export function App() {
               onOpenSalaryModal={() => openAddEntryModal('income', 'Salary')}
               onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
               onOpenAddModal={() => openAddEntryModal('expense')}
+              onOpenReceiptScanner={() => openAddEntryModal('expense', undefined, true)}
               onOpenTransferModal={() => openTransferModal('internal')}
               onEditFeaturedAccount={(acc) => setEditingAccount(acc)}
               onSwapHeroWith={handleSwapHeroWith}
@@ -3449,10 +3455,12 @@ export function App() {
         accounts={sortedAccounts}
         initialIntent={addModalPreset.intent}
         initialCategory={addModalPreset.category}
+        initialOpenScanner={addModalPreset.openScanner}
         onClose={() => setIsAddModalOpen(false)}
         onAdd={handleAddTransaction}
         onScheduleFutureIncome={handleScheduleFutureIncome}
         onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
+        onScanError={(msg) => showToast(msg)}
       />
 
       <TransferModal

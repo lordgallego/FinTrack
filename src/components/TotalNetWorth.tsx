@@ -34,6 +34,7 @@ interface TotalNetWorthProps {
   onOpenSalaryModal: () => void;
   onOpenSalaryCalculator: () => void;
   onOpenAddModal: () => void;
+  onOpenReceiptScanner?: () => void;
   onOpenTransferModal: () => void;
   onEditFeaturedAccount?: (account: Account) => void;
   onSwapHeroWith: (targetCardId: string) => void;
@@ -65,6 +66,7 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
   onOpenSalaryModal,
   onOpenSalaryCalculator,
   onOpenAddModal,
+  onOpenReceiptScanner,
   onOpenTransferModal,
   onEditFeaturedAccount,
   onSwapHeroWith,
@@ -563,7 +565,7 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
                   )}
                 </div>
 
-                {/* Responsive Action Bar: Comfortable 2×2 grid on mobile, crisp row on desktop */}
+                {/* Responsive Action Bar: Spacious 2-col grid on mobile, crisp row on desktop */}
                 <div
                   onClick={(e) => e.stopPropagation()}
                   className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5 shrink-0"
@@ -574,6 +576,14 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
                     onClick={onOpenAddModal}
                     className="w-full sm:w-auto"
                   />
+                  {onOpenReceiptScanner && (
+                    <ActionButton
+                      icon="scan"
+                      label="Scan Receipt"
+                      onClick={onOpenReceiptScanner}
+                      className="w-full sm:w-auto"
+                    />
+                  )}
                   <ActionButton
                     icon="salary"
                     label="Log Salary"
@@ -589,9 +599,12 @@ export const TotalNetWorth: React.FC<TotalNetWorthProps> = ({
                   <ActionButton
                     icon="calculator"
                     label="Payroll Calc"
-                    mobileLabel="Payroll"
                     onClick={onOpenSalaryCalculator}
-                    className="w-full sm:w-auto"
+                    className={
+                      onOpenReceiptScanner
+                        ? 'col-span-2 sm:col-span-1 w-full sm:w-auto'
+                        : 'w-full sm:w-auto'
+                    }
                   />
                 </div>
               </div>

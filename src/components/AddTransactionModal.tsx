@@ -3,7 +3,18 @@ import { X } from 'lucide-react';
 import { Account, AccountName, RecurrenceFrequency, TransactionIntent } from '@/types';
 import { BankLogo } from './BankLogo';
 import { AmountCalculatorInput } from './AmountCalculatorInput';
-import { evaluateExpressionPreview, evaluateMathExpression } from '@/lib/mathEval';
+import { ReceiptScannerPanel } from './ReceiptScannerPanel';
+import { COMMON_CATEGORIES } from '@/lib/categories';
+import {
+  evaluateExpressionPreview,
+  evaluateMathExpression,
+  formatCalcResult,
+} from '@/lib/mathEval';
+import {
+  formatReceiptNotes,
+  matchAccountFromPaymentMethod,
+  ReceiptScanData,
+} from '@/lib/receiptImage';
 import {
   diffCalendarDays,
   formatOrdinal,
@@ -23,11 +34,14 @@ export interface ScheduledIncomeInput {
   notes: string;
 }
 
+type AutoFillField = 'amount' | 'account' | 'date' | 'category' | 'notes';
+
 interface AddTransactionModalProps {
   isOpen: boolean;
   accounts: Account[];
   initialIntent?: TransactionIntent;
   initialCategory?: string;
+  initialOpenScanner?: boolean;
   onClose: () => void;
   onAdd: (data: {
     accountName: AccountName;
@@ -39,24 +53,8 @@ interface AddTransactionModalProps {
   }) => Promise<void> | void;
   onScheduleFutureIncome: (data: ScheduledIncomeInput) => Promise<void> | void;
   onOpenSalaryCalculator?: () => void;
+  onScanError?: (message: string) => void;
 }
-
-const commonCategories = [
-  'Food & Dining',
-  'Transportation',
-  'Groceries',
-  'Utilities & Bills',
-  'Subscriptions',
-  'Loan / Installment',
-  'Child Care',
-  'Shopping',
-  'Entertainment',
-  'Health & Medical',
-  'Salary',
-  'Freelance / Sideline',
-  'Allowance',
-  'Other',
-];
 
 function getNextOccurrenceOfDay(day: number): string {
   const today = startOfLocalDay();
@@ -71,15 +69,23 @@ function getNextOccurrenceOfDay(day: number): string {
   );
 }
 
+const AutoFillBadge: React.FC = () => (
+  <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-500/25">
+    Auto-filled
+  </span>
+);
+
 export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
   isOpen,
   accounts,
   initialIntent = 'expense',
   initialCategory,
+  initialOpenScanner = false,
   onClose,
   onAdd,
   onScheduleFutureIncome,
   onOpenSalaryCalculator,
+  onScanError,
 }) => {
   const today = startOfLocalDay();
   const todayStr = toCycleKey(today);
@@ -94,6 +100,7 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
   const [depositDate, setDepositDate] = useState<string>(todayStr);
   const [repeatMonthly, setRepeatMonthly] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
+  const [autoFilledFields, setAutoFilledFields] = useState<Set<AutoFillField>>(new Set());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const wasOpenRef = useRef(false);
 
@@ -109,6 +116,7 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
     setIntent(initialIntent);
     setDepositDate(todayStr);
     setRepeatMonthly(false);
+    setAutoFilledFields(new Set());
     if (initialCategory) {
       setCategory(initialCategory);
     } else {
@@ -136,13 +144,66 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
     year: 'numeric',
   }).format(parsedDate);
 
+  const clearAutoFillField = (field: AutoFillField) => {
+    setAutoFilledFields((prev) => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+  };
+
   const handleIntentChange = (next: TransactionIntent) => {
     setIntent(next);
+    if (next !== 'expense') {
+      setAutoFilledFields(new Set());
+    }
     if (next === 'income') {
       setCategory('Salary');
     } else if (next === 'expense' && category === 'Salary') {
       setCategory('Food & Dining');
     }
+  };
+
+  const handleReceiptExtracted = (data: ReceiptScanData) => {
+    const filled = new Set<AutoFillField>();
+
+    if (data.amount > 0) {
+      setAmount(formatCalcResult(data.amount));
+      filled.add('amount');
+    }
+
+    if (data.date && /^\d{4}-\d{2}-\d{2}$/.test(data.date)) {
+      setDepositDate(data.date);
+      filled.add('date');
+    }
+
+    if (data.category) {
+      setCategory(data.category);
+      filled.add('category');
+    }
+
+    const formattedNotes = formatReceiptNotes(data.merchant, data.notes);
+    if (formattedNotes) {
+      setNotes(formattedNotes);
+      filled.add('notes');
+    }
+
+    const matchedAcc = matchAccountFromPaymentMethod(data.payment_method, accounts);
+    if (matchedAcc) {
+      setAccountName(matchedAcc.name);
+      filled.add('account');
+    }
+
+    setAutoFilledFields(filled);
+  };
+
+  const handleClearReceiptAutoFill = () => {
+    setAmount('');
+    setNotes('');
+    setDepositDate(todayStr);
+    setCategory('Food & Dining');
+    setAutoFilledFields(new Set());
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -192,6 +253,7 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
       setNotes('');
       setDepositDate(todayStr);
       setRepeatMonthly(false);
+      setAutoFilledFields(new Set());
       onClose();
     } finally {
       setIsSubmitting(false);
@@ -217,7 +279,7 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
         <p className="text-xs text-slate-500 dark:text-slate-400 mb-5">
           {intent === 'income'
             ? 'Log salary now or schedule a future deposit date (e.g. 1 week ahead)'
-            : 'Record an expense, income, or balance update'}
+            : 'Record an expense manually, scan a receipt, or update a balance'}
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -257,12 +319,26 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
             </button>
           </div>
 
+          {/* Prominent Receipt Scanner for Expenses */}
+          {intent === 'expense' && (
+            <ReceiptScannerPanel
+              todayStr={todayStr}
+              defaultExpanded={initialOpenScanner}
+              onExtracted={handleReceiptExtracted}
+              onScanError={onScanError}
+              onClearAutoFill={handleClearReceiptAutoFill}
+            />
+          )}
+
           {/* Amount */}
           <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Amount (₱)
-              </label>
+            <div className="flex items-center justify-between mb-1 gap-2">
+              <div className="flex items-center gap-1.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Amount (₱)
+                </label>
+                {autoFilledFields.has('amount') && <AutoFillBadge />}
+              </div>
               {intent === 'income' && onOpenSalaryCalculator && (
                 <button
                   type="button"
@@ -278,7 +354,10 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
             </div>
             <AmountCalculatorInput
               value={amount}
-              onChange={setAmount}
+              onChange={(val) => {
+                setAmount(val);
+                clearAutoFillField('amount');
+              }}
               required
               placeholder={
                 intent === 'income' ? '0.00 or 15000 + 2500' : '0.00 or 120 + 85 + 45'
@@ -288,9 +367,12 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
 
           {/* Account */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              {intent === 'income' ? 'Deposit Into Account' : 'Account Card'}
-            </label>
+            <div className="flex items-center gap-1.5 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                {intent === 'income' ? 'Deposit Into Account' : 'Account Card'}
+              </label>
+              {autoFilledFields.has('account') && <AutoFillBadge />}
+            </div>
             <div className="flex items-center gap-2.5">
               <BankLogo
                 bankIdOrName={selectedAccount?.bankId}
@@ -299,7 +381,10 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
               />
               <select
                 value={accountName}
-                onChange={(e) => setAccountName(e.target.value)}
+                onChange={(e) => {
+                  setAccountName(e.target.value);
+                  clearAutoFillField('account');
+                }}
                 className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-200 text-sm focus:outline-none focus:border-accent"
               >
                 {accounts.map((acc) => (
@@ -314,13 +399,19 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
           {/* Deposit / Entry Date (with quick chips for Salary!) */}
           {intent !== 'edit_balance' && (
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                {intent === 'income' ? 'Deposit Date' : 'Date'}
-              </label>
+              <div className="flex items-center gap-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  {intent === 'income' ? 'Deposit Date' : 'Date'}
+                </label>
+                {autoFilledFields.has('date') && <AutoFillBadge />}
+              </div>
               <input
                 type="date"
                 value={depositDate}
-                onChange={(e) => setDepositDate(e.target.value)}
+                onChange={(e) => {
+                  setDepositDate(e.target.value);
+                  clearAutoFillField('date');
+                }}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-accent"
               />
 
@@ -379,15 +470,21 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
           {/* Category */}
           {intent !== 'edit_balance' && (
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Category
-              </label>
+              <div className="flex items-center gap-1.5 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Category
+                </label>
+                {autoFilledFields.has('category') && <AutoFillBadge />}
+              </div>
               <select
                 value={category}
-                onChange={(e) => setCategory(e.target.value)}
+                onChange={(e) => {
+                  setCategory(e.target.value);
+                  clearAutoFillField('category');
+                }}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-200 text-sm focus:outline-none focus:border-accent"
               >
-                {commonCategories.map((c) => (
+                {COMMON_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
@@ -398,9 +495,12 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
 
           {/* Notes */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              {intent === 'income' ? 'Label / Notes' : 'Notes'}
-            </label>
+            <div className="flex items-center gap-1.5 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                {intent === 'income' ? 'Label / Notes' : 'Notes'}
+              </label>
+              {autoFilledFields.has('notes') && <AutoFillBadge />}
+            </div>
             <input
               type="text"
               maxLength={200}
@@ -410,7 +510,10 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
                   : 'e.g. Lunch, groceries, bill payment'
               }
               value={notes}
-              onChange={(e) => setNotes(e.target.value)}
+              onChange={(e) => {
+                setNotes(e.target.value);
+                clearAutoFillField('notes');
+              }}
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-200 text-sm placeholder-slate-400 focus:outline-none focus:border-accent"
             />
           </div>
