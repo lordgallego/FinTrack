@@ -8,12 +8,14 @@ import { BankLogo } from './BankLogo';
 interface TransactionListProps {
   transactions: Transaction[];
   accounts: Account[];
+  isJointWorkspace?: boolean;
   onDeleteTransaction: (id: string) => void;
 }
 
 export const TransactionList: React.FC<TransactionListProps> = ({
   transactions,
   accounts,
+  isJointWorkspace = false,
   onDeleteTransaction,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -26,8 +28,10 @@ export const TransactionList: React.FC<TransactionListProps> = ({
       if (t.accountName) names.add(t.accountName);
       if (t.intent === 'transfer') {
         const info = parseTransferInfo(t);
-        if (info.fromAccount) names.add(info.fromAccount);
-        if (info.toAccount) names.add(info.toAccount);
+        if (!info.isCrossWorkspace) {
+          if (info.fromAccount) names.add(info.fromAccount);
+          if (info.toAccount) names.add(info.toAccount);
+        }
       }
     });
     return Array.from(names);
@@ -41,6 +45,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
       t.notes.toLowerCase().includes(q) ||
       t.category.toLowerCase().includes(q) ||
       t.accountName.toLowerCase().includes(q) ||
+      (t.actorName && t.actorName.toLowerCase().includes(q)) ||
       (transferInfo?.toAccount && transferInfo.toAccount.toLowerCase().includes(q)) ||
       (t.rawMessage && t.rawMessage.toLowerCase().includes(q));
 
@@ -48,6 +53,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
       selectedAccount === 'all' ||
       t.accountName === selectedAccount ||
       (transferInfo !== null &&
+        !transferInfo.isCrossWorkspace &&
         (transferInfo.fromAccount === selectedAccount ||
           transferInfo.toAccount === selectedAccount));
 
@@ -64,7 +70,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
           <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Recent Activity
+            {isJointWorkspace ? 'Joint Activity' : 'Recent Activity'}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Expenses, salary deposits, transfers, and balance adjustments
@@ -125,6 +131,15 @@ export const TransactionList: React.FC<TransactionListProps> = ({
             const isTransfer = t.intent === 'transfer';
             const transferInfo = isTransfer ? parseTransferInfo(t) : null;
 
+            const headline = isTransfer
+              ? transferInfo?.userNote ||
+                (transferInfo?.direction === 'in'
+                  ? 'Transfer In'
+                  : transferInfo?.direction === 'out'
+                  ? 'Transfer Out'
+                  : 'Account Transfer')
+              : t.notes || t.category || 'Transaction';
+
             return (
               <div
                 key={t.id}
@@ -138,11 +153,9 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                   />
 
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                       <span className="font-semibold text-sm text-slate-900 dark:text-white truncate">
-                        {isTransfer && transferInfo?.userNote
-                          ? transferInfo.userNote
-                          : t.notes || t.category || 'Transaction'}
+                        {headline}
                       </span>
                       <span
                         className={`px-2 py-0.5 text-[10px] font-semibold rounded-md border ${
@@ -153,6 +166,11 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                       >
                         {t.category}
                       </span>
+                      {isJointWorkspace && t.actorName && (
+                        <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300">
+                          by {t.actorName}
+                        </span>
+                      )}
                       {t.rawMessage && (
                         <span
                           title={`Telegram: "${t.rawMessage}"`}
@@ -166,7 +184,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                       {isTransfer && transferInfo?.toAccount ? (
                         <span className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-300">
                           <span>{transferInfo.fromAccount}</span>
-                          <ArrowRight className="w-3 h-3 text-indigo-500" />
+                          <ArrowRight className="w-3 h-3 text-indigo-500 shrink-0" />
                           <span>{transferInfo.toAccount}</span>
                         </span>
                       ) : (
@@ -189,17 +207,30 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                           : isIncome
                           ? 'text-emerald-600 dark:text-emerald-400'
                           : isTransfer
-                          ? 'text-indigo-600 dark:text-indigo-400'
+                          ? transferInfo?.direction === 'in'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-indigo-600 dark:text-indigo-400'
                           : 'text-sky-600 dark:text-sky-400'
                       }`}
                     >
                       {isExpense && '-'}
                       {isIncome && '+'}
-                      {isTransfer && '⇄ '}
+                      {isTransfer &&
+                        (transferInfo?.direction === 'in'
+                          ? '+'
+                          : transferInfo?.direction === 'out'
+                          ? '-'
+                          : '⇄ ')}
                       {formatCurrency(t.amount)}
                     </div>
                     <div className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">
-                      {t.intent === 'edit_balance' ? 'adjustment' : t.intent}
+                      {t.intent === 'edit_balance'
+                        ? 'adjustment'
+                        : isTransfer && transferInfo?.direction === 'in'
+                        ? 'transfer in'
+                        : isTransfer && transferInfo?.direction === 'out'
+                        ? 'transfer out'
+                        : t.intent}
                     </div>
                   </div>
 

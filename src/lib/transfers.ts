@@ -4,6 +4,8 @@ export interface ParsedTransferInfo {
   fromAccount: string;
   toAccount: string | null;
   userNote: string;
+  isCrossWorkspace: boolean;
+  direction: 'internal' | 'out' | 'in';
 }
 
 /**
@@ -21,18 +23,53 @@ export function formatTransferNotes(
 }
 
 /**
- * Extracts source account, destination account, and optional note from a transfer transaction.
+ * Formats a cross-workspace transfer note clearly while keeping each user's
+ * personal bank details private inside the shared Joint Account.
+ */
+export function formatCrossWorkspaceTransferNotes(params: {
+  perspective: 'source' | 'destination';
+  fromLabel: string;
+  toLabel: string;
+  userNote?: string;
+}): string {
+  const prefix = params.perspective === 'source' ? '[Transfer Out]' : '[Transfer In]';
+  const cleanNote = (params.userNote || '').trim();
+  const base = `${prefix} ${params.fromLabel} → ${params.toLabel}`;
+  return cleanNote ? `${base} · ${cleanNote}` : base;
+}
+
+/**
+ * Extracts source account, destination account, direction, and optional note from a transfer transaction.
  */
 export function parseTransferInfo(
   tx: Pick<Transaction, 'accountName' | 'notes'>
 ): ParsedTransferInfo {
   const raw = (tx.notes || '').trim();
   if (!raw) {
-    return { fromAccount: tx.accountName, toAccount: null, userNote: '' };
+    return {
+      fromAccount: tx.accountName,
+      toAccount: null,
+      userNote: '',
+      isCrossWorkspace: false,
+      direction: 'internal',
+    };
   }
 
-  // Strip optional legacy prefix like "Transfer: "
-  const cleaned = raw.replace(/^Transfer:\s*/i, '');
+  let direction: 'internal' | 'out' | 'in' = 'internal';
+  let isCrossWorkspace = false;
+  let cleaned = raw;
+
+  if (/^\[Transfer Out\]\s*/i.test(cleaned)) {
+    direction = 'out';
+    isCrossWorkspace = true;
+    cleaned = cleaned.replace(/^\[Transfer Out\]\s*/i, '');
+  } else if (/^\[Transfer In\]\s*/i.test(cleaned)) {
+    direction = 'in';
+    isCrossWorkspace = true;
+    cleaned = cleaned.replace(/^\[Transfer In\]\s*/i, '');
+  } else {
+    cleaned = cleaned.replace(/^Transfer:\s*/i, '');
+  }
 
   // Split optional " · user note" suffix
   const dotIdx = cleaned.indexOf(' · ');
@@ -45,10 +82,18 @@ export function parseTransferInfo(
       fromAccount: arrowMatch[1].trim() || tx.accountName,
       toAccount: arrowMatch[2].trim() || null,
       userNote,
+      isCrossWorkspace,
+      direction,
     };
   }
 
-  return { fromAccount: tx.accountName, toAccount: null, userNote: cleaned };
+  return {
+    fromAccount: tx.accountName,
+    toAccount: null,
+    userNote: cleaned,
+    isCrossWorkspace,
+    direction,
+  };
 }
 
 /**

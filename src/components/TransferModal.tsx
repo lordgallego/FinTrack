@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { X, ArrowUpDown, ArrowRight, AlertTriangle } from 'lucide-react';
-import { Account, AccountName } from '@/types';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { X, ArrowUpDown, ArrowRight, AlertTriangle, Users, User } from 'lucide-react';
+import { Account, AccountName, JointWorkspace } from '@/types';
 import { BankLogo } from './BankLogo';
 import { AmountCalculatorInput } from './AmountCalculatorInput';
 import { evaluateExpressionPreview, evaluateMathExpression, formatCalcResult } from '@/lib/mathEval';
@@ -8,6 +8,10 @@ import { formatCurrency } from '@/lib/formatters';
 import { startOfLocalDay, toCycleKey } from '@/lib/recurringEngine';
 
 export interface TransferPayload {
+  fromWorkspaceId: string | null; // null = Personal
+  toWorkspaceId: string | null;   // null = Personal
+  fromAccountId: string;
+  toAccountId: string;
   fromAccountName: AccountName;
   toAccountName: AccountName;
   amount: number;
@@ -18,8 +22,14 @@ export interface TransferPayload {
 
 interface TransferModalProps {
   isOpen: boolean;
-  accounts: Account[];
+  accounts: Account[]; // accounts in currently active workspace
+  activeWorkspaceId: string | null;
+  personalAccounts: Account[];
+  jointWorkspaces: JointWorkspace[];
+  jointAccountsByWorkspace: Record<string, Account[]>;
   initialFromAccount?: AccountName;
+  initialMode?: 'internal' | 'cross';
+  initialCrossJointId?: string | null;
   onClose: () => void;
   onTransfer: (payload: TransferPayload) => Promise<void> | void;
 }
@@ -29,14 +39,24 @@ const FEE_PRESETS = [0, 10, 15, 25];
 export const TransferModal: React.FC<TransferModalProps> = ({
   isOpen,
   accounts,
+  activeWorkspaceId,
+  personalAccounts,
+  jointWorkspaces,
+  jointAccountsByWorkspace,
   initialFromAccount,
+  initialMode = 'internal',
+  initialCrossJointId = null,
   onClose,
   onTransfer,
 }) => {
   const todayStr = toCycleKey(startOfLocalDay());
+  const hasJoint = jointWorkspaces.length > 0;
 
-  const [fromAccountName, setFromAccountName] = useState<string>('');
-  const [toAccountName, setToAccountName] = useState<string>('');
+  const [mode, setMode] = useState<'internal' | 'cross'>(initialMode);
+  const [fromWorkspaceId, setFromWorkspaceId] = useState<string | null>(activeWorkspaceId);
+  const [toWorkspaceId, setToWorkspaceId] = useState<string | null>(activeWorkspaceId);
+  const [fromAccountId, setFromAccountId] = useState<string>('');
+  const [toAccountId, setToAccountId] = useState<string>('');
   const [amount, setAmount] = useState<string>('');
   const [fee, setFee] = useState<string>('');
   const [transferDate, setTransferDate] = useState<string>(todayStr);
@@ -44,6 +64,71 @@ export const TransferModal: React.FC<TransferModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const wasOpenRef = useRef(false);
+
+  const getWorkspaceAccounts = (wsId: string | null): Account[] => {
+    if (wsId === null) return personalAccounts;
+    return jointAccountsByWorkspace[wsId] || [];
+  };
+
+  const getWorkspaceName = (wsId: string | null): string => {
+    if (wsId === null) return 'Personal Account';
+    return jointWorkspaces.find((w) => w.id === wsId)?.name || 'Joint Account';
+  };
+
+  const defaultJointId = useMemo(() => {
+    if (initialCrossJointId && jointWorkspaces.some((w) => w.id === initialCrossJointId)) {
+      return initialCrossJointId;
+    }
+    if (activeWorkspaceId && jointWorkspaces.some((w) => w.id === activeWorkspaceId)) {
+      return activeWorkspaceId;
+    }
+    return jointWorkspaces[0]?.id || null;
+  }, [initialCrossJointId, activeWorkspaceId, jointWorkspaces]);
+
+  const initializeForMode = (nextMode: 'internal' | 'cross') => {
+    setMode(nextMode);
+    setErrorMsg(null);
+
+    if (nextMode === 'cross' && hasJoint && defaultJointId) {
+      // Default direction: if currently in Joint, default Joint -> Personal; if in Personal, default Personal -> Joint
+      const nextFromWs = activeWorkspaceId ? activeWorkspaceId : null;
+      const nextToWs = activeWorkspaceId ? null : defaultJointId;
+      const fromList = getWorkspaceAccounts(nextFromWs);
+      const toList = getWorkspaceAccounts(nextToWs);
+
+      const pickFrom =
+        (initialFromAccount && fromList.find((a) => a.name === initialFromAccount)?.id) ||
+        fromList.find((a) => a.balance > 0)?.id ||
+        fromList[0]?.id ||
+        '';
+      const pickTo = toList[0]?.id || '';
+
+      setFromWorkspaceId(nextFromWs);
+      setToWorkspaceId(nextToWs);
+      setFromAccountId(pickFrom);
+      setToAccountId(pickTo);
+    } else {
+      const list = activeWorkspaceId === null ? personalAccounts : accounts;
+      setFromWorkspaceId(activeWorkspaceId);
+      setToWorkspaceId(activeWorkspaceId);
+
+      if (list.length >= 2) {
+        const preferredFrom =
+          (initialFromAccount && list.find((a) => a.name === initialFromAccount)?.id) ||
+          list.find((a) => a.balance > 0)?.id ||
+          list[0].id;
+        const preferredTo = list.find((a) => a.id !== preferredFrom)?.id || list[1].id;
+        setFromAccountId(preferredFrom);
+        setToAccountId(preferredTo);
+      } else if (list.length === 1) {
+        setFromAccountId(list[0].id);
+        setToAccountId('');
+      } else {
+        setFromAccountId('');
+        setToAccountId('');
+      }
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) {
@@ -53,33 +138,31 @@ export const TransferModal: React.FC<TransferModalProps> = ({
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
 
-    setErrorMsg(null);
     setAmount('');
     setFee('');
     setNotes('');
     setTransferDate(todayStr);
-
-    if (accounts.length >= 2) {
-      const preferredFrom =
-        (initialFromAccount && accounts.find((a) => a.name === initialFromAccount)?.name) ||
-        accounts.find((a) => a.balance > 0)?.name ||
-        accounts[0].name;
-
-      const preferredTo =
-        accounts.find((a) => a.name !== preferredFrom)?.name || accounts[1].name;
-
-      setFromAccountName(preferredFrom);
-      setToAccountName(preferredTo);
-    } else if (accounts.length === 1) {
-      setFromAccountName(accounts[0].name);
-      setToAccountName('');
-    }
-  }, [isOpen, accounts, initialFromAccount, todayStr]);
+    initializeForMode(initialMode === 'cross' && hasJoint ? 'cross' : 'internal');
+  }, [isOpen, initialMode, hasJoint, todayStr]);
 
   if (!isOpen) return null;
 
-  const fromAcc = accounts.find((a) => a.name === fromAccountName);
-  const toAcc = accounts.find((a) => a.name === toAccountName);
+  const fromList =
+    mode === 'internal' && fromWorkspaceId === activeWorkspaceId
+      ? accounts
+      : getWorkspaceAccounts(fromWorkspaceId);
+  const toList =
+    mode === 'internal' && toWorkspaceId === activeWorkspaceId
+      ? accounts
+      : getWorkspaceAccounts(toWorkspaceId);
+
+  const fromAcc = fromList.find((a) => a.id === fromAccountId) || fromList[0];
+  const toAcc = toList.find((a) => a.id === toAccountId) || toList[0];
+
+  const isSameWorkspace = fromWorkspaceId === toWorkspaceId;
+  const canTransferInCurrentMode = isSameWorkspace
+    ? fromList.length >= 2
+    : fromList.length >= 1 && toList.length >= 1;
 
   const parsedAmount = evaluateMathExpression(amount) ?? evaluateExpressionPreview(amount);
   const validAmount =
@@ -97,25 +180,60 @@ export const TransferModal: React.FC<TransferModalProps> = ({
   const toAfter = toAcc ? Math.round((toAcc.balance + validAmount) * 100) / 100 : 0;
   const isOverBalance = fromAcc ? totalDeducted > fromAcc.balance && validAmount > 0 : false;
 
-  const handleFromChange = (nextFrom: string) => {
-    if (nextFrom === toAccountName) {
-      setToAccountName(fromAccountName);
+  const handleFromAccountChange = (nextId: string) => {
+    if (isSameWorkspace && nextId === toAccountId) {
+      setToAccountId(fromAccountId);
     }
-    setFromAccountName(nextFrom);
+    setFromAccountId(nextId);
     setErrorMsg(null);
   };
 
-  const handleToChange = (nextTo: string) => {
-    if (nextTo === fromAccountName) {
-      setFromAccountName(toAccountName);
+  const handleToAccountChange = (nextId: string) => {
+    if (isSameWorkspace && nextId === fromAccountId) {
+      setFromAccountId(toAccountId);
     }
-    setToAccountName(nextTo);
+    setToAccountId(nextId);
+    setErrorMsg(null);
+  };
+
+  const handleCrossWorkspaceSelect = (side: 'from' | 'to', wsKey: string) => {
+    const nextWs = wsKey === 'personal' ? null : wsKey;
+    const otherDefault = nextWs === null ? defaultJointId : null;
+
+    if (side === 'from') {
+      const nextTo = nextWs === toWorkspaceId ? otherDefault : toWorkspaceId;
+      const nextFromList = getWorkspaceAccounts(nextWs);
+      const nextToList = getWorkspaceAccounts(nextTo);
+      setFromWorkspaceId(nextWs);
+      setToWorkspaceId(nextTo);
+      setFromAccountId(nextFromList[0]?.id || '');
+      if (nextTo !== toWorkspaceId) {
+        setToAccountId(nextToList[0]?.id || '');
+      }
+    } else {
+      const nextFrom = nextWs === fromWorkspaceId ? otherDefault : fromWorkspaceId;
+      const nextFromList = getWorkspaceAccounts(nextFrom);
+      const nextToList = getWorkspaceAccounts(nextWs);
+      setToWorkspaceId(nextWs);
+      setFromWorkspaceId(nextFrom);
+      setToAccountId(nextToList[0]?.id || '');
+      if (nextFrom !== fromWorkspaceId) {
+        setFromAccountId(nextFromList[0]?.id || '');
+      }
+    }
     setErrorMsg(null);
   };
 
   const handleSwapDirection = () => {
-    setFromAccountName(toAccountName);
-    setToAccountName(fromAccountName);
+    const prevFromWs = fromWorkspaceId;
+    const prevToWs = toWorkspaceId;
+    const prevFromId = fromAcc?.id || fromAccountId;
+    const prevToId = toAcc?.id || toAccountId;
+
+    setFromWorkspaceId(prevToWs);
+    setToWorkspaceId(prevFromWs);
+    setFromAccountId(prevToId);
+    setToAccountId(prevFromId);
     setErrorMsg(null);
   };
 
@@ -131,11 +249,11 @@ export const TransferModal: React.FC<TransferModalProps> = ({
     e.preventDefault();
     setErrorMsg(null);
 
-    if (accounts.length < 2) {
-      setErrorMsg('Add at least two account cards to transfer funds.');
+    if (!fromAcc || !toAcc) {
+      setErrorMsg('Please select both a source and destination card.');
       return;
     }
-    if (!fromAcc || !toAcc || fromAcc.name === toAcc.name) {
+    if (fromWorkspaceId === toWorkspaceId && fromAcc.id === toAcc.id) {
       setErrorMsg('Please select two different accounts.');
       return;
     }
@@ -147,6 +265,10 @@ export const TransferModal: React.FC<TransferModalProps> = ({
     setIsSubmitting(true);
     try {
       await onTransfer({
+        fromWorkspaceId,
+        toWorkspaceId,
+        fromAccountId: fromAcc.id,
+        toAccountId: toAcc.id,
         fromAccountName: fromAcc.name,
         toAccountName: toAcc.name,
         amount: validAmount,
@@ -162,6 +284,8 @@ export const TransferModal: React.FC<TransferModalProps> = ({
     }
   };
 
+  const activeWsLabel = activeWorkspaceId ? getWorkspaceName(activeWorkspaceId) : 'Personal';
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/70 backdrop-blur-sm animate-in fade-in duration-200 overflow-y-auto">
       <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 p-6 shadow-2xl relative my-auto max-h-[92vh] overflow-y-auto">
@@ -176,25 +300,75 @@ export const TransferModal: React.FC<TransferModalProps> = ({
         <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-1">
           Transfer Funds
         </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400 mb-5">
-          Move money between your accounts without affecting income or expense totals
+        <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
+          {mode === 'cross'
+            ? 'Move funds between your Personal Account and Joint Account'
+            : 'Move money between cards without affecting income or expense totals'}
         </p>
 
-        {accounts.length < 2 ? (
+        {/* Scope Switcher when user has a Joint Account */}
+        {hasJoint && (
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-white/10 mb-4">
+            <button
+              type="button"
+              onClick={() => initializeForMode('internal')}
+              className={`py-2 px-2.5 rounded-lg text-xs font-bold transition cursor-pointer truncate ${
+                mode === 'internal'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Within {activeWsLabel}
+            </button>
+            <button
+              type="button"
+              onClick={() => initializeForMode('cross')}
+              className={`py-2 px-2.5 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                mode === 'cross'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span>Personal ↔ Joint</span>
+            </button>
+          </div>
+        )}
+
+        {!canTransferInCurrentMode ? (
           <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
-            You need at least 2 account cards to transfer funds between accounts. Add another
-            bank or e-wallet card first.
+            {isSameWorkspace
+              ? 'You need at least 2 account cards in this workspace to transfer between cards. Add another bank or e-wallet card first.'
+              : 'Both your Personal Account and Joint Account need at least 1 card to transfer funds between them.'}
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             {/* From & To Account Picker with Swap Button */}
             <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/10 space-y-3 relative">
-              {/* From Account */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    From Account
-                  </label>
+              {/* From Side */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      From
+                    </label>
+                    {mode === 'cross' && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          fromWorkspaceId
+                            ? 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'
+                            : 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {fromWorkspaceId ? (
+                          <Users className="w-2.5 h-2.5" />
+                        ) : (
+                          <User className="w-2.5 h-2.5" />
+                        )}
+                        {getWorkspaceName(fromWorkspaceId)}
+                      </span>
+                    )}
+                  </div>
                   {fromAcc && (
                     <div className="flex items-center gap-1.5 text-[11px]">
                       <span className="font-mono text-slate-500 dark:text-slate-400">
@@ -212,19 +386,35 @@ export const TransferModal: React.FC<TransferModalProps> = ({
                     </div>
                   )}
                 </div>
+
+                {mode === 'cross' && jointWorkspaces.length > 1 && (
+                  <select
+                    value={fromWorkspaceId ?? 'personal'}
+                    onChange={(e) => handleCrossWorkspaceSelect('from', e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-700 dark:text-slate-200"
+                  >
+                    <option value="personal">Personal Account</option>
+                    {jointWorkspaces.map((ws) => (
+                      <option key={ws.id} value={ws.id}>
+                        {ws.name} (Joint)
+                      </option>
+                    ))}
+                  </select>
+                )}
+
                 <div className="flex items-center gap-2.5">
                   <BankLogo
                     bankIdOrName={fromAcc?.bankId}
-                    accountName={fromAccountName}
+                    accountName={fromAcc?.name || ''}
                     size="sm"
                   />
                   <select
-                    value={fromAccountName}
-                    onChange={(e) => handleFromChange(e.target.value)}
+                    value={fromAcc?.id || ''}
+                    onChange={(e) => handleFromAccountChange(e.target.value)}
                     className="flex-1 px-3 py-2.5 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-100 text-sm font-semibold focus:outline-none focus:border-accent"
                   >
-                    {accounts.map((acc) => (
-                      <option key={acc.id} value={acc.name}>
+                    {fromList.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
                         {acc.name} ({formatCurrency(acc.balance)})
                       </option>
                     ))}
@@ -242,35 +432,69 @@ export const TransferModal: React.FC<TransferModalProps> = ({
                   className="relative z-10 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/15 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-accent hover:text-accent shadow-sm active:scale-95 transition cursor-pointer"
                 >
                   <ArrowUpDown className="w-3.5 h-3.5" />
-                  <span>Swap</span>
+                  <span>Swap Direction</span>
                 </button>
               </div>
 
-              {/* To Account */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    To Account
-                  </label>
+              {/* To Side */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      To
+                    </label>
+                    {mode === 'cross' && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          toWorkspaceId
+                            ? 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'
+                            : 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {toWorkspaceId ? (
+                          <Users className="w-2.5 h-2.5" />
+                        ) : (
+                          <User className="w-2.5 h-2.5" />
+                        )}
+                        {getWorkspaceName(toWorkspaceId)}
+                      </span>
+                    )}
+                  </div>
                   {toAcc && (
                     <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                       {formatCurrency(toAcc.balance)}
                     </span>
                   )}
                 </div>
+
+                {mode === 'cross' && jointWorkspaces.length > 1 && (
+                  <select
+                    value={toWorkspaceId ?? 'personal'}
+                    onChange={(e) => handleCrossWorkspaceSelect('to', e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-700 dark:text-slate-200"
+                  >
+                    <option value="personal">Personal Account</option>
+                    {jointWorkspaces.map((ws) => (
+                      <option key={ws.id} value={ws.id}>
+                        {ws.name} (Joint)
+                      </option>
+                    ))}
+                  </select>
+                )}
+
                 <div className="flex items-center gap-2.5">
                   <BankLogo
                     bankIdOrName={toAcc?.bankId}
-                    accountName={toAccountName}
+                    accountName={toAcc?.name || ''}
                     size="sm"
                   />
                   <select
-                    value={toAccountName}
-                    onChange={(e) => handleToChange(e.target.value)}
+                    value={toAcc?.id || ''}
+                    onChange={(e) => handleToAccountChange(e.target.value)}
                     className="flex-1 px-3 py-2.5 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-100 text-sm font-semibold focus:outline-none focus:border-accent"
                   >
-                    {accounts.map((acc) => (
-                      <option key={acc.id} value={acc.name}>
+                    {toList.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
                         {acc.name} ({formatCurrency(acc.balance)})
                       </option>
                     ))}
@@ -292,7 +516,7 @@ export const TransferModal: React.FC<TransferModalProps> = ({
               />
             </div>
 
-            {/* Optional Transfer Fee (InstaPay / PESONet / Withdrawal Fee) */}
+            {/* Optional Transfer Fee */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -355,7 +579,11 @@ export const TransferModal: React.FC<TransferModalProps> = ({
                 <input
                   type="text"
                   maxLength={160}
-                  placeholder="e.g. ATM cash-out, savings"
+                  placeholder={
+                    mode === 'cross'
+                      ? 'e.g. Monthly household budget'
+                      : 'e.g. ATM cash-out, savings'
+                  }
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-200 text-sm placeholder-slate-400 focus:outline-none focus:border-accent"
@@ -368,7 +596,9 @@ export const TransferModal: React.FC<TransferModalProps> = ({
               <div className="p-3.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200/80 dark:border-indigo-500/25 space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
-                    {fromAcc.name}
+                    {mode === 'cross'
+                      ? `${getWorkspaceName(fromWorkspaceId)} · ${fromAcc.name}`
+                      : fromAcc.name}
                   </span>
                   <div className="flex items-center gap-1.5 font-mono shrink-0">
                     <span className="text-slate-500 dark:text-slate-400">
@@ -389,7 +619,9 @@ export const TransferModal: React.FC<TransferModalProps> = ({
 
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
-                    {toAcc.name}
+                    {mode === 'cross'
+                      ? `${getWorkspaceName(toWorkspaceId)} · ${toAcc.name}`
+                      : toAcc.name}
                   </span>
                   <div className="flex items-center gap-1.5 font-mono shrink-0">
                     <span className="text-slate-500 dark:text-slate-400">
@@ -435,8 +667,10 @@ export const TransferModal: React.FC<TransferModalProps> = ({
               >
                 {isSubmitting
                   ? 'Transferring...'
-                  : validAmount > 0
-                  ? `Transfer ${formatCurrency(validAmount)} to ${toAccountName}`
+                  : validAmount > 0 && toAcc
+                  ? mode === 'cross'
+                    ? `Transfer ${formatCurrency(validAmount)} to ${getWorkspaceName(toWorkspaceId)}`
+                    : `Transfer ${formatCurrency(validAmount)} to ${toAcc.name}`
                   : 'Transfer Funds'}
               </button>
             </div>

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Trash2, X } from 'lucide-react';
 
 export interface ConfirmDialogState {
@@ -7,6 +7,8 @@ export interface ConfirmDialogState {
   confirmLabel?: string;
   cancelLabel?: string;
   variant?: 'danger' | 'warning' | 'default';
+  confirmTextRequired?: string;
+  confirmCheckboxLabel?: string;
   onConfirm: () => Promise<void> | void;
 }
 
@@ -23,6 +25,14 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   onClose,
   onConfirm,
 }) => {
+  const [typedText, setTypedText] = useState('');
+  const [isChecked, setIsChecked] = useState(false);
+
+  useEffect(() => {
+    setTypedText('');
+    setIsChecked(false);
+  }, [dialog]);
+
   useEffect(() => {
     if (!dialog) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -35,6 +45,11 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   if (!dialog) return null;
 
   const variant = dialog.variant || 'danger';
+  const textMatches =
+    !dialog.confirmTextRequired ||
+    typedText.trim().toUpperCase() === dialog.confirmTextRequired.trim().toUpperCase();
+  const checkboxSatisfied = !dialog.confirmCheckboxLabel || isChecked;
+  const canConfirm = !isProcessing && textMatches && checkboxSatisfied;
 
   return (
     <div
@@ -49,7 +64,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-desc"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 p-6 shadow-2xl relative animate-in zoom-in-95 duration-150"
+        className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 p-6 shadow-2xl relative animate-in zoom-in-95 duration-150"
       >
         <button
           type="button"
@@ -93,6 +108,38 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           </div>
         </div>
 
+        {dialog.confirmCheckboxLabel && (
+          <label className="mt-4 flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-xs text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={isChecked}
+              onChange={(e) => setIsChecked(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 dark:border-slate-600 text-accent"
+            />
+            <span className="leading-relaxed">{dialog.confirmCheckboxLabel}</span>
+          </label>
+        )}
+
+        {dialog.confirmTextRequired && (
+          <div className="mt-4 space-y-1.5">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              Type{' '}
+              <span className="font-mono font-extrabold text-rose-600 dark:text-rose-400">
+                {dialog.confirmTextRequired}
+              </span>{' '}
+              to confirm
+            </label>
+            <input
+              type="text"
+              autoFocus
+              value={typedText}
+              onChange={(e) => setTypedText(e.target.value)}
+              placeholder={dialog.confirmTextRequired}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-sm font-mono font-bold text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-rose-500"
+            />
+          </div>
+        )}
+
         <div className="flex gap-2.5 mt-6">
           <button
             type="button"
@@ -104,9 +151,9 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           </button>
           <button
             type="button"
-            disabled={isProcessing}
+            disabled={!canConfirm}
             onClick={onConfirm}
-            className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer disabled:opacity-50 ${
+            className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
               variant === 'danger'
                 ? 'bg-rose-600 hover:bg-rose-500 text-white'
                 : variant === 'warning'

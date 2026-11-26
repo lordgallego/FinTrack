@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Camera, Check } from 'lucide-react';
+import { ArrowLeftRight, Camera, Check } from 'lucide-react';
 import { UserProfile } from '@/types';
 import {
   THEME_PALETTES,
@@ -14,6 +14,9 @@ interface ProfilePanelProps {
   user: UserProfile;
   themeMode: ThemeMode;
   themePalette: ThemePalette;
+  hasJointAccount?: boolean;
+  isViewingJoint?: boolean;
+  onSwapAccount?: () => void;
   onChangeThemeMode: (mode: ThemeMode) => void;
   onChangeThemePalette: (palette: ThemePalette) => void;
   onOpenTelegramModal: () => void;
@@ -32,6 +35,9 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
   user,
   themeMode,
   themePalette,
+  hasJointAccount = false,
+  isViewingJoint = false,
+  onSwapAccount,
   onChangeThemeMode,
   onChangeThemePalette,
   onOpenTelegramModal,
@@ -135,7 +141,17 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {hasJointAccount && onSwapAccount && (
+            <button
+              type="button"
+              onClick={onSwapAccount}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition cursor-pointer"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span>{isViewingJoint ? 'Swap to Personal' : 'Swap Account'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenTelegramModal}

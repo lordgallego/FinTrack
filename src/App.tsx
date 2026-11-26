@@ -14,6 +14,7 @@ import { RecurringBillsSection } from './components/RecurringBillsSection';
 import { AddRecurringModal } from './components/AddRecurringModal';
 import { DueConfirmationModal } from './components/DueConfirmationModal';
 import { ProfilePanel } from './components/ProfilePanel';
+import { JointAccountSection } from './components/JointAccountSection';
 import { ConfirmDialog, ConfirmDialogState } from './components/ConfirmDialog';
 import {
   SalaryCalculatorModal,
@@ -35,11 +36,15 @@ import {
   RecurringItem,
   RecurringKind,
   PendingOccurrence,
+  JointMember,
+  JointWorkspace,
+  JointPairRequest,
 } from './types';
 import { supabase, isSupabaseConfigured, signOut, signInWithGoogle } from './lib/supabase';
 import { resolveBankOption, DEFAULT_BANK_IDS, PH_BANKS } from './lib/phBanks';
 import { formatCurrency } from './lib/formatters';
 import {
+  formatCrossWorkspaceTransferNotes,
   formatTransferNotes,
   parseTransferInfo,
   resolveTransactionIntent,
@@ -68,6 +73,8 @@ import {
   ArrowLeftRight,
   ArrowUpDown,
   Layers,
+  Users,
+  Send,
 } from 'lucide-react';
 
 interface CardLayoutState {
@@ -166,6 +173,7 @@ function mapDbAccount(a: any): Account {
 
   return {
     id: a.id,
+    workspaceId: a.workspace_id || null,
     name: a.name,
     bankId: bank.id,
     accountType: resolvedAccountType,
@@ -179,10 +187,44 @@ function mapDbAccount(a: any): Account {
   };
 }
 
+function mapDbTransaction(t: any): Transaction {
+  return {
+    id: t.id,
+    userId: t.user_id,
+    workspaceId: t.workspace_id || null,
+    actorName: t.actor_name || null,
+    accountName: t.account_name,
+    amount: parseFloat(t.amount) || 0,
+    intent: resolveTransactionIntent(t.intent, t.category),
+    category: t.category || 'General',
+    notes: t.notes || '',
+    rawMessage: t.raw_message || undefined,
+    createdAt: t.created_at,
+  };
+}
+
+function mapDbPairRequest(r: any): JointPairRequest {
+  return {
+    id: r.id,
+    requesterId: r.requester_id,
+    requesterEmail: r.requester_email,
+    requesterName: r.requester_name,
+    recipientId: r.recipient_id || null,
+    recipientEmail: r.recipient_email,
+    recipientName: r.recipient_name || null,
+    workspaceId: r.workspace_id || null,
+    workspaceName: r.workspace_name || 'Joint Account',
+    status: r.status || 'pending',
+    createdAt: r.created_at,
+    respondedAt: r.responded_at || null,
+  };
+}
+
 function mapDbRecurring(r: any): RecurringItem {
   return {
     id: r.id,
     userId: r.user_id,
+    workspaceId: r.workspace_id || null,
     name: r.name,
     kind: (r.kind || 'expense') as RecurringKind,
     amount: parseFloat(r.amount) || 0,
@@ -225,7 +267,11 @@ export function App() {
   // Modal states
   const [isSalaryCalcOpen, setIsSalaryCalcOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+  const [transferModalState, setTransferModalState] = useState<{
+    isOpen: boolean;
+    mode: 'internal' | 'cross';
+    crossJointId: string | null;
+  }>({ isOpen: false, mode: 'internal', crossJointId: null });
   const [addModalPreset, setAddModalPreset] = useState<{
     intent: TransactionIntent;
     category?: string;
@@ -233,6 +279,16 @@ export function App() {
   const [isAddAccountOpen, setIsAddAccountOpen] = useState(false);
   const [isTelegramModalOpen, setIsTelegramModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
+
+  // Joint Account / Pairing Workspace states
+  const [jointWorkspaces, setJointWorkspaces] = useState<JointWorkspace[]>([]);
+  const [pairRequests, setPairRequests] = useState<JointPairRequest[]>([]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  const [jointSchemaMissing, setJointSchemaMissing] = useState(false);
+  const [personalAccountsCache, setPersonalAccountsCache] = useState<Account[]>([]);
+  const [jointAccountsByWorkspace, setJointAccountsByWorkspace] = useState<
+    Record<string, Account[]>
+  >({});
 
   // Interchangeable card layout state (Hero slot + ordered grid cards)
   const [cardLayout, setCardLayout] = useState<CardLayoutState | null>(null);
@@ -324,11 +380,172 @@ export function App() {
     }
   };
 
-  const loadUserData = useCallback(
-    async (userId: string, userMeta: any, email: string, force = false) => {
+  const syncAccountCacheForWorkspace = useCallback(
+    (wsId: string | null, updater: (prev: Account[]) => Account[]) => {
+      if (wsId === null) {
+        setPersonalAccountsCache((prev) => updater(prev));
+      } else {
+        setJointAccountsByWorkspace((prev) => ({
+          ...prev,
+          [wsId]: updater(prev[wsId] || []),
+        }));
+      }
+    },
+    []
+  );
+
+  const loadJointMetadata = useCallback(
+    async (userId: string): Promise<JointWorkspace[]> => {
+      if (!isSupabaseConfigured || !supabase) return [];
+      const client = supabase;
+
+      const { data: myMemberships, error: memErr } = await client
+        .from('joint_workspace_members')
+        .select('workspace_id')
+        .eq('user_id', userId);
+
+      if (memErr) {
+        if (isMissingSchemaError(memErr)) {
+          setJointSchemaMissing(true);
+        }
+        setJointWorkspaces([]);
+        setPairRequests([]);
+        return [];
+      }
+
+      setJointSchemaMissing(false);
+      const wsIds = Array.from(
+        new Set((myMemberships || []).map((m: any) => m.workspace_id).filter(Boolean))
+      ) as string[];
+
+      let builtWorkspaces: JointWorkspace[] = [];
+
+      if (wsIds.length > 0) {
+        const [{ data: wsRows }, { data: allMemberRows }] = await Promise.all([
+          client
+            .from('joint_workspaces')
+            .select('*')
+            .in('id', wsIds)
+            .order('created_at', { ascending: true }),
+          client
+            .from('joint_workspace_members')
+            .select('workspace_id, user_id, joined_at')
+            .in('workspace_id', wsIds),
+        ]);
+
+        const allMemberIds = Array.from(
+          new Set((allMemberRows || []).map((m: any) => m.user_id).filter(Boolean))
+        ) as string[];
+
+        const profileMap = new Map<
+          string,
+          { full_name?: string; email?: string; avatar_url?: string | null }
+        >();
+
+        if (allMemberIds.length > 0) {
+          const { data: profRows } = await client
+            .from('profiles')
+            .select('id, full_name, email, avatar_url')
+            .in('id', allMemberIds);
+          (profRows || []).forEach((p: any) => profileMap.set(p.id, p));
+        }
+
+        builtWorkspaces = (wsRows || []).map((ws: any) => {
+          const members: JointMember[] = (allMemberRows || [])
+            .filter((m: any) => m.workspace_id === ws.id)
+            .map((m: any) => {
+              const p = profileMap.get(m.user_id);
+              return {
+                userId: m.user_id,
+                fullName: p?.full_name || p?.email?.split('@')[0] || 'Partner',
+                email: p?.email || '',
+                avatarUrl: p?.avatar_url || null,
+                joinedAt: m.joined_at,
+              };
+            });
+
+          return {
+            id: ws.id,
+            name: ws.name || 'Joint Account',
+            createdBy: ws.created_by || null,
+            createdAt: ws.created_at,
+            members,
+          };
+        });
+      }
+
+      setJointWorkspaces(builtWorkspaces);
+
+      // Fetch incoming & outgoing pairing requests
+      const { data: reqRows } = await client
+        .from('joint_pair_requests')
+        .select('*')
+        .or(`requester_id.eq.${userId},recipient_id.eq.${userId}`)
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false });
+
+      setPairRequests((reqRows || []).map(mapDbPairRequest));
+
+      return builtWorkspaces;
+    },
+    []
+  );
+
+  const loadAllWorkspaceAccountSummaries = useCallback(
+    async (userId: string, workspaces: JointWorkspace[]) => {
       if (!isSupabaseConfigured || !supabase) return;
-      if (!force && loadingUserRef.current === userId) return;
-      loadingUserRef.current = userId;
+      const client = supabase;
+
+      const personalRes = await client
+        .from('accounts')
+        .select('*')
+        .eq('user_id', userId)
+        .is('workspace_id', null)
+        .order('created_at', { ascending: true });
+
+      if (!personalRes.error && personalRes.data) {
+        setPersonalAccountsCache(personalRes.data.map(mapDbAccount));
+      } else if (personalRes.error && isMissingSchemaError(personalRes.error)) {
+        const legacyRes = await client
+          .from('accounts')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: true });
+        if (legacyRes.data) {
+          setPersonalAccountsCache(legacyRes.data.map(mapDbAccount));
+        }
+      }
+
+      if (workspaces.length > 0) {
+        const wsIds = workspaces.map((w) => w.id);
+        const { data: jointAccRows } = await client
+          .from('accounts')
+          .select('*')
+          .in('workspace_id', wsIds)
+          .order('created_at', { ascending: true });
+
+        const grouped: Record<string, Account[]> = {};
+        wsIds.forEach((id) => {
+          grouped[id] = [];
+        });
+        (jointAccRows || []).forEach((row: any) => {
+          const mapped = mapDbAccount(row);
+          if (row.workspace_id) {
+            if (!grouped[row.workspace_id]) grouped[row.workspace_id] = [];
+            grouped[row.workspace_id].push(mapped);
+          }
+        });
+        setJointAccountsByWorkspace(grouped);
+      } else {
+        setJointAccountsByWorkspace({});
+      }
+    },
+    []
+  );
+
+  const loadWorkspaceData = useCallback(
+    async (userId: string, workspaceId: string | null) => {
+      if (!isSupabaseConfigured || !supabase) return;
       const client = supabase;
 
       const ensureDefaultAccounts = async (): Promise<Account[]> => {
@@ -336,6 +553,7 @@ export function App() {
 
         const fullRows = defaultDefs.map((b) => ({
           user_id: userId,
+          ...(workspaceId !== null ? { workspace_id: workspaceId } : {}),
           name: b.name,
           bank_id: b.id,
           account_type: b.category,
@@ -345,37 +563,52 @@ export function App() {
           is_default: true,
         }));
 
-        const { error: upsertErr } = await client
-          .from('accounts')
-          .upsert(fullRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
+        const { error: insertErr } = await client.from('accounts').insert(fullRows);
 
-        if (upsertErr && isMissingSchemaError(upsertErr)) {
+        if (insertErr && isMissingSchemaError(insertErr)) {
           setSchemaNotice(
             'Run supabase/schema.sql in your Supabase SQL Editor, then click Retry Sync.'
           );
-          const basicRows = defaultDefs.map((b) => ({
-            user_id: userId,
-            name: b.name,
-            balance: 0,
-            currency: 'PHP',
-          }));
-          await client
-            .from('accounts')
-            .upsert(basicRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
+          if (workspaceId === null) {
+            const basicRows = defaultDefs.map((b) => ({
+              user_id: userId,
+              name: b.name,
+              balance: 0,
+              currency: 'PHP',
+            }));
+            await client.from('accounts').insert(basicRows);
+          }
         }
 
-        const { data: fetched } = await client
-          .from('accounts')
-          .select('*')
-          .eq('user_id', userId)
-          .order('created_at', { ascending: true });
+        let fetchedRes =
+          workspaceId === null
+            ? await client
+                .from('accounts')
+                .select('*')
+                .eq('user_id', userId)
+                .is('workspace_id', null)
+                .order('created_at', { ascending: true })
+            : await client
+                .from('accounts')
+                .select('*')
+                .eq('workspace_id', workspaceId)
+                .order('created_at', { ascending: true });
 
-        if (fetched && fetched.length > 0) {
-          return fetched.map(mapDbAccount);
+        if (fetchedRes.error && workspaceId === null && isMissingSchemaError(fetchedRes.error)) {
+          fetchedRes = await client
+            .from('accounts')
+            .select('*')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: true });
+        }
+
+        if (fetchedRes.data && fetchedRes.data.length > 0) {
+          return fetchedRes.data.map(mapDbAccount);
         }
 
         return defaultDefs.map((b) => ({
-          id: `local-${b.id}`,
+          id: `local-${workspaceId || 'personal'}-${b.id}`,
+          workspaceId,
           name: b.name,
           bankId: b.id,
           accountType: b.category,
@@ -387,6 +620,123 @@ export function App() {
           updatedAt: new Date().toISOString(),
         }));
       };
+
+      // 1. Fetch Accounts for this workspace
+      let accRes =
+        workspaceId === null
+          ? await client
+              .from('accounts')
+              .select('*')
+              .eq('user_id', userId)
+              .is('workspace_id', null)
+              .order('created_at', { ascending: true })
+          : await client
+              .from('accounts')
+              .select('*')
+              .eq('workspace_id', workspaceId)
+              .order('created_at', { ascending: true });
+
+      let useLegacyNoWorkspaceCol = false;
+      if (accRes.error && workspaceId === null && isMissingSchemaError(accRes.error)) {
+        useLegacyNoWorkspaceCol = true;
+        accRes = await client
+          .from('accounts')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: true });
+      }
+
+      let resolvedAccounts: Account[] = [];
+      if (accRes.data && accRes.data.length > 0) {
+        resolvedAccounts = accRes.data.map(mapDbAccount);
+      } else {
+        resolvedAccounts = await ensureDefaultAccounts();
+      }
+      setAccounts(resolvedAccounts);
+      syncAccountCacheForWorkspace(workspaceId, () => resolvedAccounts);
+
+      // 2. Fetch Transactions for this workspace
+      let txRes =
+        workspaceId === null
+          ? useLegacyNoWorkspaceCol
+            ? await client
+                .from('transactions')
+                .select('*')
+                .eq('user_id', userId)
+                .order('created_at', { ascending: false })
+            : await client
+                .from('transactions')
+                .select('*')
+                .eq('user_id', userId)
+                .is('workspace_id', null)
+                .order('created_at', { ascending: false })
+          : await client
+              .from('transactions')
+              .select('*')
+              .eq('workspace_id', workspaceId)
+              .order('created_at', { ascending: false });
+
+      if (txRes.error && workspaceId === null && isMissingSchemaError(txRes.error)) {
+        txRes = await client
+          .from('transactions')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false });
+      }
+
+      setTransactions((txRes.data || []).map(mapDbTransaction));
+
+      // 3. Fetch Recurring Bills & Salary Schedules for this workspace
+      let recRes =
+        workspaceId === null
+          ? useLegacyNoWorkspaceCol
+            ? await client
+                .from('recurring_items')
+                .select('*')
+                .eq('user_id', userId)
+                .order('due_day', { ascending: true })
+            : await client
+                .from('recurring_items')
+                .select('*')
+                .eq('user_id', userId)
+                .is('workspace_id', null)
+                .order('due_day', { ascending: true })
+          : await client
+              .from('recurring_items')
+              .select('*')
+              .eq('workspace_id', workspaceId)
+              .order('due_day', { ascending: true });
+
+      if (recRes.error && workspaceId === null && isMissingSchemaError(recRes.error)) {
+        recRes = await client
+          .from('recurring_items')
+          .select('*')
+          .eq('user_id', userId)
+          .order('due_day', { ascending: true });
+      }
+
+      if (recRes.error) {
+        if (isMissingSchemaError(recRes.error) && workspaceId === null) {
+          setSchemaNotice(
+            'Run supabase/schema.sql in your Supabase SQL Editor, then click Retry Sync.'
+          );
+        }
+        setRecurringItems(
+          workspaceId === null ? loadLocalRecurringFallback(userId) : []
+        );
+      } else {
+        setRecurringItems((recRes.data || []).map(mapDbRecurring));
+      }
+    },
+    [syncAccountCacheForWorkspace]
+  );
+
+  const loadUserData = useCallback(
+    async (userId: string, userMeta: any, email: string, force = false) => {
+      if (!isSupabaseConfigured || !supabase) return;
+      if (!force && loadingUserRef.current === userId) return;
+      loadingUserRef.current = userId;
+      const client = supabase;
 
       try {
         setSchemaNotice(null);
@@ -400,6 +750,8 @@ export function App() {
 
         const rawAvatar = profile?.avatar_url || userMeta?.avatar_url || null;
         const safeAvatar = isSafeAvatarUrl(rawAvatar) ? rawAvatar : null;
+        const resolvedFullName =
+          profile?.full_name || userMeta?.full_name || email?.split('@')[0] || 'User';
 
         if (profile?.theme_mode === 'light' || profile?.theme_mode === 'dark') {
           setThemeMode(profile.theme_mode);
@@ -411,69 +763,53 @@ export function App() {
           setThemePalette(profile.theme_palette as ThemePalette);
         }
 
+        // Keep profile email synced so partner pairing lookups match cleanly
+        if (email && (!profile || !profile.email)) {
+          await client
+            .from('profiles')
+            .upsert(
+              {
+                id: userId,
+                email: email.toLowerCase(),
+                full_name: resolvedFullName,
+                avatar_url: safeAvatar,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'id' }
+            )
+            .then(() => {}, () => {});
+        }
+
         setUser({
           id: userId,
           email: email || '',
-          fullName: profile?.full_name || userMeta?.full_name || email?.split('@')[0] || 'User',
+          fullName: resolvedFullName,
           avatarUrl: safeAvatar,
           telegramChatId: profile?.telegram_chat_id || null,
           themeMode: profile?.theme_mode || themeMode,
           themePalette: profile?.theme_palette || themePalette,
         });
 
-        // 2. Fetch Accounts (and seed Cash, Landbank, GCash, MariBank if empty)
-        const { data: dbAccounts } = await client
-          .from('accounts')
-          .select('*')
-          .eq('user_id', userId)
-          .order('created_at', { ascending: true });
+        // 2. Load Joint Workspaces & Pair Requests
+        const workspaces = await loadJointMetadata(userId);
 
-        if (dbAccounts && dbAccounts.length > 0) {
-          setAccounts(dbAccounts.map(mapDbAccount));
-        } else {
-          const seeded = await ensureDefaultAccounts();
-          setAccounts(seeded);
-        }
-
-        // 3. Fetch Transactions
-        const { data: dbTx } = await client
-          .from('transactions')
-          .select('*')
-          .eq('user_id', userId)
-          .order('created_at', { ascending: false });
-
-        if (dbTx) {
-          const mappedTx: Transaction[] = dbTx.map((t: any) => ({
-            id: t.id,
-            userId: t.user_id,
-            accountName: t.account_name,
-            amount: parseFloat(t.amount) || 0,
-            intent: resolveTransactionIntent(t.intent, t.category),
-            category: t.category || 'General',
-            notes: t.notes || '',
-            rawMessage: t.raw_message || undefined,
-            createdAt: t.created_at,
-          }));
-          setTransactions(mappedTx);
-        }
-
-        // 4. Fetch Recurring Bills & Salary Schedules
-        const { data: dbRecurring, error: recurringErr } = await client
-          .from('recurring_items')
-          .select('*')
-          .eq('user_id', userId)
-          .order('due_day', { ascending: true });
-
-        if (recurringErr) {
-          if (isMissingSchemaError(recurringErr)) {
-            setSchemaNotice(
-              'Run supabase/schema.sql in your Supabase SQL Editor, then click Retry Sync.'
-            );
+        // Restore last viewed workspace if still valid
+        let initialWorkspaceId: string | null = null;
+        try {
+          const savedWs = localStorage.getItem(`fintrack_active_workspace_${userId}`);
+          if (savedWs && workspaces.some((w) => w.id === savedWs)) {
+            initialWorkspaceId = savedWs;
           }
-          setRecurringItems(loadLocalRecurringFallback(userId));
-        } else if (dbRecurring) {
-          setRecurringItems(dbRecurring.map(mapDbRecurring));
+        } catch {
+          // Ignore storage errors
         }
+        setActiveWorkspaceId(initialWorkspaceId);
+
+        // 3. Load active workspace data + cache account cards across all workspaces for cross-transfers
+        await Promise.all([
+          loadWorkspaceData(userId, initialWorkspaceId),
+          loadAllWorkspaceAccountSummaries(userId, workspaces),
+        ]);
       } catch (err) {
         console.error('Error fetching user data:', err);
       } finally {
@@ -482,7 +818,39 @@ export function App() {
         loadingUserRef.current = null;
       }
     },
-    []
+    [loadJointMetadata, loadWorkspaceData, loadAllWorkspaceAccountSummaries]
+  );
+
+  // Switch between Personal Account (null) and any Joint Account (workspaceId)
+  const handleSwitchWorkspace = useCallback(
+    async (nextWorkspaceId: string | null) => {
+      if (!user) return;
+      if (nextWorkspaceId === activeWorkspaceId) return;
+
+      setActiveWorkspaceId(nextWorkspaceId);
+      setIsSwapMode(false);
+      setSelectedSwapId(null);
+      setSnoozedKeys([]);
+      lastAutoPromptKeyRef.current = '';
+
+      try {
+        if (nextWorkspaceId) {
+          localStorage.setItem(`fintrack_active_workspace_${user.id}`, nextWorkspaceId);
+        } else {
+          localStorage.removeItem(`fintrack_active_workspace_${user.id}`);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+
+      await loadWorkspaceData(user.id, nextWorkspaceId);
+
+      const wsName = nextWorkspaceId
+        ? jointWorkspaces.find((w) => w.id === nextWorkspaceId)?.name || 'Joint Account'
+        : 'Personal Account';
+      showToast(`Switched to ${wsName}.`);
+    },
+    [user, activeWorkspaceId, loadWorkspaceData, jointWorkspaces]
   );
 
   // Listen to Supabase Auth State changes
@@ -531,65 +899,122 @@ export function App() {
     };
   }, [loadUserData]);
 
-  // User-scoped Realtime subscription (strictly filtered to current authenticated user.id!)
+  // Workspace-scoped Realtime sync (Personal OR live partner sync in Joint Account!)
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase || !user?.id) return;
     const client = supabase;
     const uid = user.id;
+    const wsFilter = activeWorkspaceId
+      ? `workspace_id=eq.${activeWorkspaceId}`
+      : `user_id=eq.${uid}`;
+
+    const matchesActiveWorkspace = (row: any) => {
+      if (!row) return false;
+      if (activeWorkspaceId) {
+        return row.workspace_id === activeWorkspaceId;
+      }
+      return row.user_id === uid && !row.workspace_id;
+    };
 
     const channel = client
-      .channel(`user-sync-${uid}`)
+      .channel(`workspace-sync-${uid}-${activeWorkspaceId || 'personal'}`)
       .on(
         'postgres_changes',
         {
           event: 'INSERT',
           schema: 'public',
           table: 'transactions',
-          filter: `user_id=eq.${uid}`,
+          filter: wsFilter,
         },
         (payload: any) => {
           const newRow = payload.new;
-          if (!newRow || newRow.user_id !== uid) return;
+          if (!matchesActiveWorkspace(newRow)) return;
+          const mapped = mapDbTransaction(newRow);
           setTransactions((prev) => {
-            if (prev.some((t) => t.id === newRow.id)) return prev;
-            return [
-              {
-                id: newRow.id,
-                userId: newRow.user_id,
-                accountName: newRow.account_name,
-                amount: parseFloat(newRow.amount) || 0,
-                intent: resolveTransactionIntent(newRow.intent, newRow.category),
-                category: newRow.category || 'General',
-                notes: newRow.notes || '',
-                rawMessage: newRow.raw_message,
-                createdAt: newRow.created_at,
-              },
-              ...prev,
-            ];
+            if (prev.some((t) => t.id === mapped.id)) return prev;
+            return [mapped, ...prev].sort(
+              (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+            );
           });
           if (newRow.raw_message) {
             showToast(`New ${newRow.intent} of ₱${newRow.amount} from Telegram.`);
+          } else if (activeWorkspaceId && newRow.user_id !== uid) {
+            showToast(
+              `${newRow.actor_name || 'Partner'} logged ₱${Number(newRow.amount).toLocaleString()} on ${newRow.account_name}.`
+            );
           }
         }
       )
       .on(
         'postgres_changes',
         {
-          event: 'UPDATE',
+          event: 'DELETE',
           schema: 'public',
-          table: 'accounts',
-          filter: `user_id=eq.${uid}`,
+          table: 'transactions',
         },
         (payload: any) => {
-          const updated = payload.new;
-          if (!updated || updated.user_id !== uid) return;
-          setAccounts((prev) =>
-            prev.map((acc) =>
-              acc.id === updated.id || acc.name === updated.name
-                ? { ...acc, balance: parseFloat(updated.balance) || 0 }
-                : acc
-            )
-          );
+          const oldId = payload.old?.id;
+          if (!oldId) return;
+          setTransactions((prev) => prev.filter((t) => t.id !== oldId));
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'accounts',
+          filter: wsFilter,
+        },
+        (payload: any) => {
+          if (payload.eventType === 'DELETE') {
+            const oldId = payload.old?.id;
+            if (!oldId) return;
+            setAccounts((prev) => prev.filter((a) => a.id !== oldId));
+            syncAccountCacheForWorkspace(activeWorkspaceId, (prev) =>
+              prev.filter((a) => a.id !== oldId)
+            );
+            return;
+          }
+          const row = payload.new;
+          if (!matchesActiveWorkspace(row)) return;
+          const mapped = mapDbAccount(row);
+          setAccounts((prev) => {
+            const exists = prev.some((a) => a.id === mapped.id);
+            return exists
+              ? prev.map((a) => (a.id === mapped.id ? { ...a, balance: mapped.balance } : a))
+              : [...prev, mapped];
+          });
+          syncAccountCacheForWorkspace(activeWorkspaceId, (prev) => {
+            const exists = prev.some((a) => a.id === mapped.id);
+            return exists
+              ? prev.map((a) => (a.id === mapped.id ? { ...a, balance: mapped.balance } : a))
+              : [...prev, mapped];
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'recurring_items',
+          filter: wsFilter,
+        },
+        (payload: any) => {
+          if (payload.eventType === 'DELETE') {
+            const oldId = payload.old?.id;
+            if (!oldId) return;
+            setRecurringItems((prev) => prev.filter((r) => r.id !== oldId));
+            return;
+          }
+          const row = payload.new;
+          if (!matchesActiveWorkspace(row)) return;
+          const mapped = mapDbRecurring(row);
+          setRecurringItems((prev) => {
+            const exists = prev.some((r) => r.id === mapped.id);
+            return exists ? prev.map((r) => (r.id === mapped.id ? mapped : r)) : [...prev, mapped];
+          });
         }
       )
       .subscribe();
@@ -597,7 +1022,66 @@ export function App() {
     return () => {
       client.removeChannel(channel);
     };
-  }, [user?.id]);
+  }, [user?.id, activeWorkspaceId, syncAccountCacheForWorkspace]);
+
+  // Realtime sync for Joint Pair Requests & Joint Workspace Membership changes
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !user?.id || jointSchemaMissing) return;
+    const client = supabase;
+    const uid = user.id;
+
+    const refreshJoint = async () => {
+      const nextWorkspaces = await loadJointMetadata(uid);
+      await loadAllWorkspaceAccountSummaries(uid, nextWorkspaces);
+      if (activeWorkspaceId && !nextWorkspaces.some((w) => w.id === activeWorkspaceId)) {
+        setActiveWorkspaceId(null);
+        await loadWorkspaceData(uid, null);
+        showToast('Returned to Personal Account.');
+      }
+    };
+
+    const metaChannel = client
+      .channel(`joint-meta-${uid}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'joint_pair_requests' },
+        (payload: any) => {
+          const row = payload.new || payload.old;
+          if (row && (row.recipient_id === uid || row.requester_id === uid)) {
+            refreshJoint();
+            if (payload.eventType === 'INSERT' && row.recipient_id === uid && row.status === 'pending') {
+              showToast(`New Joint Account pairing request from ${row.requester_name}!`);
+            }
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'joint_workspace_members' },
+        () => {
+          refreshJoint();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'joint_workspaces' },
+        () => {
+          refreshJoint();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      client.removeChannel(metaChannel);
+    };
+  }, [
+    user?.id,
+    jointSchemaMissing,
+    activeWorkspaceId,
+    loadJointMetadata,
+    loadAllWorkspaceAccountSummaries,
+    loadWorkspaceData,
+  ]);
 
   // Account ordering for selectors/analytics (Cash first, then largest balance)
   const sortedAccounts = useMemo(() => {
@@ -611,7 +1095,7 @@ export function App() {
     });
   }, [accounts]);
 
-  // Load persisted interchangeable card layout per user (defaults to Cash in Hero position)
+  // Load persisted interchangeable card layout per user & workspace (defaults to Cash in Hero position)
   useEffect(() => {
     if (!user?.id) {
       setCardLayout(null);
@@ -619,8 +1103,13 @@ export function App() {
       setSelectedSwapId(null);
       return;
     }
+    const wsKey = activeWorkspaceId || 'personal';
     try {
-      const raw = localStorage.getItem(`fintrack_card_layout_v1_${user.id}`);
+      const raw =
+        localStorage.getItem(`fintrack_card_layout_v1_${user.id}_${wsKey}`) ||
+        (wsKey === 'personal'
+          ? localStorage.getItem(`fintrack_card_layout_v1_${user.id}`)
+          : null);
       if (raw) {
         const parsed = JSON.parse(raw) as CardLayoutState;
         if (parsed && typeof parsed.heroId === 'string' && Array.isArray(parsed.order)) {
@@ -632,7 +1121,7 @@ export function App() {
       // Ignore storage errors
     }
     setCardLayout(null);
-  }, [user?.id]);
+  }, [user?.id, activeWorkspaceId]);
 
   const effectiveCardLayout = useMemo(
     () => reconcileCardLayout(cardLayout, accounts),
@@ -677,14 +1166,18 @@ export function App() {
     (next: CardLayoutState) => {
       setCardLayout(next);
       if (user?.id) {
+        const wsKey = activeWorkspaceId || 'personal';
         try {
-          localStorage.setItem(`fintrack_card_layout_v1_${user.id}`, JSON.stringify(next));
+          localStorage.setItem(
+            `fintrack_card_layout_v1_${user.id}_${wsKey}`,
+            JSON.stringify(next)
+          );
         } catch {
           // Ignore storage quota errors
         }
       }
     },
-    [user?.id]
+    [user?.id, activeWorkspaceId]
   );
 
   const handleSwapCards = useCallback(
@@ -825,6 +1318,7 @@ export function App() {
       const { error: profErr } = await supabase.from('profiles').upsert(
         {
           id: user.id,
+          email: user.email.toLowerCase(),
           full_name: updates.fullName,
           avatar_url: finalAvatarUrl,
           theme_mode: updates.themeMode,
@@ -835,7 +1329,7 @@ export function App() {
       );
 
       if (profErr && isMissingSchemaError(profErr)) {
-        // Fallback if theme_mode/theme_palette columns haven't been migrated yet
+        // Fallback if email/theme_mode/theme_palette columns haven't been migrated yet
         await supabase.from('profiles').upsert(
           {
             id: user.id,
@@ -872,7 +1366,7 @@ export function App() {
     showToast('Profile updated.');
   };
 
-  // Handler: Add New Account Card
+  // Handler: Add New Account Card (Personal or Joint Workspace)
   const handleAddAccount = async (data: {
     name: string;
     bankId: string;
@@ -885,6 +1379,7 @@ export function App() {
     const bank = resolveBankOption(data.bankId, data.name);
     const optimisticAccount: Account = {
       id: `acc-${Date.now()}`,
+      workspaceId: activeWorkspaceId,
       name: data.name,
       bankId: bank.id,
       accountType: data.accountType,
@@ -902,6 +1397,7 @@ export function App() {
         .from('accounts')
         .insert({
           user_id: user.id,
+          ...(activeWorkspaceId !== null ? { workspace_id: activeWorkspaceId } : {}),
           name: data.name,
           bank_id: bank.id,
           account_type: data.accountType,
@@ -918,7 +1414,7 @@ export function App() {
         if (error.code === '23505') {
           throw new Error(`An account named "${data.name}" already exists.`);
         }
-        if (isMissingSchemaError(error)) {
+        if (isMissingSchemaError(error) && activeWorkspaceId === null) {
           setSchemaNotice(
             'Run supabase/schema.sql in your Supabase SQL Editor, then click Retry Sync.'
           );
@@ -934,7 +1430,9 @@ export function App() {
             .single();
 
           if (retry.data) {
-            setAccounts((prev) => [...prev, { ...optimisticAccount, id: retry.data.id }]);
+            const added = { ...optimisticAccount, id: retry.data.id };
+            setAccounts((prev) => [...prev, added]);
+            syncAccountCacheForWorkspace(activeWorkspaceId, (prev) => [...prev, added]);
             showToast(`Added ${data.name}.`);
             return;
           }
@@ -943,17 +1441,20 @@ export function App() {
       }
 
       if (inserted) {
-        setAccounts((prev) => [...prev, mapDbAccount(inserted)]);
+        const mapped = mapDbAccount(inserted);
+        setAccounts((prev) => [...prev, mapped]);
+        syncAccountCacheForWorkspace(activeWorkspaceId, (prev) => [...prev, mapped]);
         showToast(`Added ${data.name}.`);
         return;
       }
     }
 
     setAccounts((prev) => [...prev, optimisticAccount]);
+    syncAccountCacheForWorkspace(activeWorkspaceId, (prev) => [...prev, optimisticAccount]);
     showToast(`Added ${data.name}.`);
   };
 
-  // Handler: Delete Account Card (uses in-app confirmation modal)
+  // Handler: Delete Account Card (equal access for partners in Joint Account)
   const handleDeleteAccount = (account: Account) => {
     setConfirmDialog({
       title: `Remove "${account.name}"?`,
@@ -963,8 +1464,16 @@ export function App() {
       variant: 'danger',
       onConfirm: async () => {
         setAccounts((prev) => prev.filter((a) => a.id !== account.id));
+        syncAccountCacheForWorkspace(activeWorkspaceId, (prev) =>
+          prev.filter((a) => a.id !== account.id)
+        );
         if (isSupabaseConfigured && supabase && user && !account.id.startsWith('local-')) {
-          await supabase.from('accounts').delete().eq('id', account.id).eq('user_id', user.id);
+          const query = supabase.from('accounts').delete().eq('id', account.id);
+          if (activeWorkspaceId) {
+            await query.eq('workspace_id', activeWorkspaceId);
+          } else {
+            await query.eq('user_id', user.id);
+          }
         }
         showToast(`Removed ${account.name}.`);
       },
@@ -1079,10 +1588,12 @@ export function App() {
     }
 
     if (isSupabaseConfigured && supabase && user) {
-      const { data: insertedTx } = await supabase
+      let txInsert = await supabase
         .from('transactions')
         .insert({
           user_id: user.id,
+          ...(activeWorkspaceId !== null ? { workspace_id: activeWorkspaceId } : {}),
+          actor_name: user.fullName,
           account_name: data.accountName,
           amount: data.amount,
           intent: data.intent,
@@ -1093,23 +1604,45 @@ export function App() {
         .select('*')
         .single();
 
-      if (insertedTx) {
-        createdId = insertedTx.id;
-        createdAt = insertedTx.created_at;
+      if (txInsert.error && isMissingSchemaError(txInsert.error) && activeWorkspaceId === null) {
+        txInsert = await supabase
+          .from('transactions')
+          .insert({
+            user_id: user.id,
+            account_name: data.accountName,
+            amount: data.amount,
+            intent: data.intent,
+            category: data.category,
+            notes: finalNotes,
+            created_at: createdAt,
+          })
+          .select('*')
+          .single();
+      }
+
+      if (txInsert.data) {
+        createdId = txInsert.data.id;
+        createdAt = txInsert.data.created_at;
       }
 
       if (targetAcc && !targetAcc.id.startsWith('local-')) {
-        await supabase
+        const updateQuery = supabase
           .from('accounts')
           .update({ balance: nextBalance })
-          .eq('id', targetAcc.id)
-          .eq('user_id', user.id);
+          .eq('id', targetAcc.id);
+        if (activeWorkspaceId) {
+          await updateQuery.eq('workspace_id', activeWorkspaceId);
+        } else {
+          await updateQuery.eq('user_id', user.id);
+        }
       }
     }
 
     const newTx: Transaction = {
       id: createdId,
       userId: user?.id,
+      workspaceId: activeWorkspaceId,
+      actorName: user?.fullName || null,
       accountName: data.accountName,
       amount: data.amount,
       intent: data.intent,
@@ -1124,10 +1657,18 @@ export function App() {
       )
     );
 
+    const nowIso = new Date().toISOString();
     setAccounts((prev) =>
       prev.map((acc) =>
         acc.name === data.accountName
-          ? { ...acc, balance: nextBalance, updatedAt: new Date().toISOString() }
+          ? { ...acc, balance: nextBalance, updatedAt: nowIso }
+          : acc
+      )
+    );
+    syncAccountCacheForWorkspace(activeWorkspaceId, (prev) =>
+      prev.map((acc) =>
+        acc.name === data.accountName
+          ? { ...acc, balance: nextBalance, updatedAt: nowIso }
           : acc
       )
     );
@@ -1141,11 +1682,24 @@ export function App() {
     showToast(`${actionWord} ₱${data.amount.toLocaleString()} on ${data.accountName}.`);
   };
 
-  // Handler: Transfer Funds Between Two Accounts
+  // Handler: Transfer Funds (Within same workspace OR Cross-Workspace Personal ↔ Joint!)
   const handleTransferFunds = async (payload: TransferPayload) => {
-    const fromAcc = accounts.find((a) => a.name === payload.fromAccountName);
-    const toAcc = accounts.find((a) => a.name === payload.toAccountName);
-    if (!fromAcc || !toAcc || fromAcc.id === toAcc.id) {
+    const getList = (wsId: string | null): Account[] => {
+      if (wsId === activeWorkspaceId) return accounts;
+      if (wsId === null) return personalAccountsCache;
+      return jointAccountsByWorkspace[wsId] || [];
+    };
+
+    const getWsLabel = (wsId: string | null): string => {
+      if (wsId === null) return 'Personal';
+      return jointWorkspaces.find((w) => w.id === wsId)?.name || 'Joint Account';
+    };
+
+    const fromAcc = getList(payload.fromWorkspaceId).find((a) => a.id === payload.fromAccountId);
+    const toAcc = getList(payload.toWorkspaceId).find((a) => a.id === payload.toAccountId);
+    const isCrossWorkspace = payload.fromWorkspaceId !== payload.toWorkspaceId;
+
+    if (!fromAcc || !toAcc || (!isCrossWorkspace && fromAcc.id === toAcc.id)) {
       throw new Error('Select two different accounts to transfer funds.');
     }
 
@@ -1162,66 +1716,159 @@ export function App() {
       }
     }
 
-    const transferNotes = formatTransferNotes(fromAcc.name, toAcc.name, payload.notes);
-    let transferTxId = `tx-trf-${Date.now()}`;
-    let transferCreatedAt = createdAt;
-    let feeTx: Transaction | null = null;
+    const insertTransferRow = async (params: {
+      workspaceId: string | null;
+      accountName: string;
+      amount: number;
+      notes: string;
+    }): Promise<Transaction> => {
+      let rowId = `tx-trf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      let rowCreatedAt = createdAt;
 
-    if (isSupabaseConfigured && supabase && user) {
-      // Try native intent='transfer' first; gracefully fall back to edit_balance + category='Transfer'
-      // if the live DB check constraint hasn't been migrated yet (hydrates back as 'transfer' seamlessly!)
-      let insertedRow: any = null;
-      const primaryInsert = await supabase
-        .from('transactions')
-        .insert({
+      if (isSupabaseConfigured && supabase && user) {
+        const basePayload: Record<string, any> = {
           user_id: user.id,
-          account_name: fromAcc.name,
-          amount: cleanAmount,
-          intent: 'transfer',
+          account_name: params.accountName,
+          amount: params.amount,
           category: 'Transfer',
-          notes: transferNotes,
+          notes: params.notes,
           created_at: createdAt,
-        })
-        .select('*')
-        .single();
+          ...(params.workspaceId !== null ? { workspace_id: params.workspaceId } : {}),
+          actor_name: user.fullName,
+        };
 
-      if (!primaryInsert.error && primaryInsert.data) {
-        insertedRow = primaryInsert.data;
-      } else {
-        const fallbackInsert = await supabase
+        let res = await supabase
           .from('transactions')
-          .insert({
-            user_id: user.id,
-            account_name: fromAcc.name,
-            amount: cleanAmount,
-            intent: 'edit_balance',
-            category: 'Transfer',
-            notes: transferNotes,
-            created_at: createdAt,
-          })
+          .insert({ ...basePayload, intent: 'transfer' })
           .select('*')
           .single();
 
-        if (!fallbackInsert.error && fallbackInsert.data) {
-          insertedRow = fallbackInsert.data;
+        if (res.error) {
+          // Graceful fallback for older DB constraint or missing actor_name/workspace_id on Personal
+          const fallbackPayload: Record<string, any> = {
+            user_id: user.id,
+            account_name: params.accountName,
+            amount: params.amount,
+            intent: 'edit_balance',
+            category: 'Transfer',
+            notes: params.notes,
+            created_at: createdAt,
+            ...(params.workspaceId !== null ? { workspace_id: params.workspaceId } : {}),
+          };
+          res = await supabase.from('transactions').insert(fallbackPayload).select('*').single();
+        }
+
+        if (res.data) {
+          rowId = res.data.id;
+          rowCreatedAt = res.data.created_at;
         }
       }
 
-      if (insertedRow) {
-        transferTxId = insertedRow.id;
-        transferCreatedAt = insertedRow.created_at;
+      return {
+        id: rowId,
+        userId: user?.id,
+        workspaceId: params.workspaceId,
+        actorName: user?.fullName || null,
+        accountName: params.accountName,
+        amount: params.amount,
+        intent: 'transfer',
+        category: 'Transfer',
+        notes: params.notes,
+        createdAt: rowCreatedAt,
+      };
+    };
+
+    const updateAccountBalanceDb = async (
+      acc: Account,
+      wsId: string | null,
+      nextBal: number
+    ) => {
+      if (!isSupabaseConfigured || !supabase || !user || acc.id.startsWith('local-')) return;
+      const q = supabase.from('accounts').update({ balance: nextBal }).eq('id', acc.id);
+      if (wsId) {
+        await q.eq('workspace_id', wsId);
+      } else {
+        await q.eq('user_id', user.id);
       }
+    };
 
-      // Optional transfer fee logged as a real expense on the source account
-      if (cleanFee > 0) {
-        const feeNotes = `Transfer fee: ${fromAcc.name} → ${toAcc.name}`;
-        let feeId = `tx-fee-${Date.now() + 1}`;
-        let feeCreatedAt = createdAt;
+    const visibleAddedEntries: Transaction[] = [];
 
-        const { data: insertedFee } = await supabase
+    if (!isCrossWorkspace) {
+      // Internal transfer within a single workspace (Personal or Joint)
+      const transferNotes = formatTransferNotes(fromAcc.name, toAcc.name, payload.notes);
+      const tx = await insertTransferRow({
+        workspaceId: payload.fromWorkspaceId,
+        accountName: fromAcc.name,
+        amount: cleanAmount,
+        notes: transferNotes,
+      });
+      if (payload.fromWorkspaceId === activeWorkspaceId) {
+        visibleAddedEntries.push(tx);
+      }
+    } else {
+      // Cross-workspace transfer: Personal ↔ Joint Account!
+      // Privacy-preserving notes: inside Joint Account, show "Logan (Personal)" without exposing private card names
+      const actorLabel = user?.fullName || 'Partner';
+      const fromWsLabel = getWsLabel(payload.fromWorkspaceId);
+      const toWsLabel = getWsLabel(payload.toWorkspaceId);
+
+      const sourceNotes = formatCrossWorkspaceTransferNotes({
+        perspective: 'source',
+        fromLabel: fromAcc.name,
+        toLabel:
+          payload.toWorkspaceId !== null
+            ? `${toWsLabel} (${toAcc.name})`
+            : `${actorLabel} (Personal)`,
+        userNote: payload.notes,
+      });
+
+      const destNotes = formatCrossWorkspaceTransferNotes({
+        perspective: 'destination',
+        fromLabel:
+          payload.fromWorkspaceId !== null
+            ? `${fromWsLabel} (${fromAcc.name})`
+            : `${actorLabel} (Personal)`,
+        toLabel: toAcc.name,
+        userNote: payload.notes,
+      });
+
+      const [sourceTx, destTx] = await Promise.all([
+        insertTransferRow({
+          workspaceId: payload.fromWorkspaceId,
+          accountName: fromAcc.name,
+          amount: cleanAmount,
+          notes: sourceNotes,
+        }),
+        insertTransferRow({
+          workspaceId: payload.toWorkspaceId,
+          accountName: toAcc.name,
+          amount: cleanAmount,
+          notes: destNotes,
+        }),
+      ]);
+
+      if (payload.fromWorkspaceId === activeWorkspaceId) visibleAddedEntries.push(sourceTx);
+      if (payload.toWorkspaceId === activeWorkspaceId) visibleAddedEntries.push(destTx);
+    }
+
+    // Optional transfer fee logged as a real expense on the source account
+    if (cleanFee > 0) {
+      const feeNotes = isCrossWorkspace
+        ? `Transfer fee: ${getWsLabel(payload.fromWorkspaceId)} → ${getWsLabel(payload.toWorkspaceId)}`
+        : `Transfer fee: ${fromAcc.name} → ${toAcc.name}`;
+      let feeId = `tx-fee-${Date.now() + 1}`;
+      let feeCreatedAt = createdAt;
+
+      if (isSupabaseConfigured && supabase && user) {
+        let feeRes = await supabase
           .from('transactions')
           .insert({
             user_id: user.id,
+            ...(payload.fromWorkspaceId !== null
+              ? { workspace_id: payload.fromWorkspaceId }
+              : {}),
+            actor_name: user.fullName,
             account_name: fromAcc.name,
             amount: cleanFee,
             intent: 'expense',
@@ -1232,87 +1879,98 @@ export function App() {
           .select('*')
           .single();
 
-        if (insertedFee) {
-          feeId = insertedFee.id;
-          feeCreatedAt = insertedFee.created_at;
+        if (
+          feeRes.error &&
+          isMissingSchemaError(feeRes.error) &&
+          payload.fromWorkspaceId === null
+        ) {
+          feeRes = await supabase
+            .from('transactions')
+            .insert({
+              user_id: user.id,
+              account_name: fromAcc.name,
+              amount: cleanFee,
+              intent: 'expense',
+              category: 'Bank & Transfer Fees',
+              notes: feeNotes,
+              created_at: createdAt,
+            })
+            .select('*')
+            .single();
         }
 
-        feeTx = {
+        if (feeRes.data) {
+          feeId = feeRes.data.id;
+          feeCreatedAt = feeRes.data.created_at;
+        }
+      }
+
+      if (payload.fromWorkspaceId === activeWorkspaceId) {
+        visibleAddedEntries.push({
           id: feeId,
-          userId: user.id,
+          userId: user?.id,
+          workspaceId: payload.fromWorkspaceId,
+          actorName: user?.fullName || null,
           accountName: fromAcc.name,
           amount: cleanFee,
           intent: 'expense',
           category: 'Bank & Transfer Fees',
           notes: feeNotes,
           createdAt: feeCreatedAt,
-        };
+        });
       }
-
-      if (!fromAcc.id.startsWith('local-')) {
-        await supabase
-          .from('accounts')
-          .update({ balance: nextFromBalance })
-          .eq('id', fromAcc.id)
-          .eq('user_id', user.id);
-      }
-      if (!toAcc.id.startsWith('local-')) {
-        await supabase
-          .from('accounts')
-          .update({ balance: nextToBalance })
-          .eq('id', toAcc.id)
-          .eq('user_id', user.id);
-      }
-    } else if (cleanFee > 0) {
-      feeTx = {
-        id: `tx-fee-${Date.now() + 1}`,
-        userId: user?.id,
-        accountName: fromAcc.name,
-        amount: cleanFee,
-        intent: 'expense',
-        category: 'Bank & Transfer Fees',
-        notes: `Transfer fee: ${fromAcc.name} → ${toAcc.name}`,
-        createdAt,
-      };
     }
 
-    const transferTx: Transaction = {
-      id: transferTxId,
-      userId: user?.id,
-      accountName: fromAcc.name,
-      amount: cleanAmount,
-      intent: 'transfer',
-      category: 'Transfer',
-      notes: transferNotes,
-      createdAt: transferCreatedAt,
-    };
+    await Promise.all([
+      updateAccountBalanceDb(fromAcc, payload.fromWorkspaceId, nextFromBalance),
+      updateAccountBalanceDb(toAcc, payload.toWorkspaceId, nextToBalance),
+    ]);
 
-    const addedEntries = feeTx ? [transferTx, feeTx] : [transferTx];
-    const addedIds = new Set(addedEntries.map((e) => e.id));
+    if (visibleAddedEntries.length > 0) {
+      const addedIds = new Set(visibleAddedEntries.map((e) => e.id));
+      setTransactions((prev) =>
+        [...visibleAddedEntries, ...prev.filter((t) => !addedIds.has(t.id))].sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        )
+      );
+    }
 
-    setTransactions((prev) =>
-      [...addedEntries, ...prev.filter((t) => !addedIds.has(t.id))].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    const nowIso = new Date().toISOString();
+    // Update caches for both source & destination workspaces
+    syncAccountCacheForWorkspace(payload.fromWorkspaceId, (prev) =>
+      prev.map((acc) =>
+        acc.id === fromAcc.id ? { ...acc, balance: nextFromBalance, updatedAt: nowIso } : acc
+      )
+    );
+    syncAccountCacheForWorkspace(payload.toWorkspaceId, (prev) =>
+      prev.map((acc) =>
+        acc.id === toAcc.id ? { ...acc, balance: nextToBalance, updatedAt: nowIso } : acc
       )
     );
 
-    const nowIso = new Date().toISOString();
+    // Update visible active accounts array
     setAccounts((prev) =>
       prev.map((acc) => {
-        if (acc.id === fromAcc.id) {
+        if (payload.fromWorkspaceId === activeWorkspaceId && acc.id === fromAcc.id) {
           return { ...acc, balance: nextFromBalance, updatedAt: nowIso };
         }
-        if (acc.id === toAcc.id) {
+        if (payload.toWorkspaceId === activeWorkspaceId && acc.id === toAcc.id) {
           return { ...acc, balance: nextToBalance, updatedAt: nowIso };
         }
         return acc;
       })
     );
 
+    const routeSummary = isCrossWorkspace
+      ? `${getWsLabel(payload.fromWorkspaceId)} (${fromAcc.name}) → ${getWsLabel(
+          payload.toWorkspaceId
+        )} (${toAcc.name})`
+      : `${fromAcc.name} → ${toAcc.name}`;
+
     showToast(
       cleanFee > 0
-        ? `Transferred ${formatCurrency(cleanAmount)} from ${fromAcc.name} → ${toAcc.name} (+${formatCurrency(cleanFee)} fee).`
-        : `Transferred ${formatCurrency(cleanAmount)} from ${fromAcc.name} → ${toAcc.name}.`
+        ? `Transferred ${formatCurrency(cleanAmount)}: ${routeSummary} (+${formatCurrency(cleanFee)} fee).`
+        : `Transferred ${formatCurrency(cleanAmount)}: ${routeSummary}.`
     );
   };
 
@@ -1480,13 +2138,86 @@ export function App() {
     });
   };
 
-  // Handler: Delete Transaction & Revert Balance (handles expense, income, transfer, AND edit_balance!)
+  // Handler: Delete Transaction & Revert Balance (equal access in Joint Account; handles internal & cross-workspace transfers!)
   const handleDeleteTransaction = (id: string) => {
     const target = transactions.find((t) => t.id === id);
     if (!target) return;
 
+    const deleteTxDb = async () => {
+      if (!isSupabaseConfigured || !supabase || !user) return;
+      const q = supabase.from('transactions').delete().eq('id', id);
+      if (activeWorkspaceId) {
+        await q.eq('workspace_id', activeWorkspaceId);
+      } else {
+        await q.eq('user_id', user.id);
+      }
+    };
+
+    const updateAccDb = async (acc: Account, nextBal: number) => {
+      if (!isSupabaseConfigured || !supabase || !user || acc.id.startsWith('local-')) return;
+      const q = supabase.from('accounts').update({ balance: nextBal }).eq('id', acc.id);
+      if (activeWorkspaceId) {
+        await q.eq('workspace_id', activeWorkspaceId);
+      } else {
+        await q.eq('user_id', user.id);
+      }
+    };
+
     if (target.intent === 'transfer') {
       const info = parseTransferInfo(target);
+
+      if (info.isCrossWorkspace) {
+        const localAcc = accounts.find((a) => a.name === target.accountName);
+        const revertedBal = localAcc
+          ? Math.round(
+              (info.direction === 'out'
+                ? localAcc.balance + target.amount
+                : localAcc.balance - target.amount) * 100
+            ) / 100
+          : null;
+
+        setConfirmDialog({
+          title: 'Delete Transfer Record?',
+          message: `Remove this cross-account transfer (${formatCurrency(target.amount)})?${
+            localAcc && revertedBal !== null
+              ? ` ${localAcc.name} in this workspace will update from ${formatCurrency(
+                  localAcc.balance
+                )} to ${formatCurrency(
+                  revertedBal
+                )}. (If you also want to reverse the other workspace's side, delete its matching entry there.)`
+              : ''
+          }`,
+          confirmLabel: 'Delete Entry',
+          variant: 'danger',
+          onConfirm: async () => {
+            setTransactions((prev) => prev.filter((t) => t.id !== id));
+            const nowIso = new Date().toISOString();
+            if (localAcc && revertedBal !== null) {
+              setAccounts((prev) =>
+                prev.map((acc) =>
+                  acc.id === localAcc.id
+                    ? { ...acc, balance: revertedBal, updatedAt: nowIso }
+                    : acc
+                )
+              );
+              syncAccountCacheForWorkspace(activeWorkspaceId, (prev) =>
+                prev.map((acc) =>
+                  acc.id === localAcc.id
+                    ? { ...acc, balance: revertedBal, updatedAt: nowIso }
+                    : acc
+                )
+              );
+            }
+            await deleteTxDb();
+            if (localAcc && revertedBal !== null) {
+              await updateAccDb(localAcc, revertedBal);
+            }
+            showToast('Transfer entry removed and balance updated.');
+          },
+        });
+        return;
+      }
+
       const fromAcc = accounts.find((a) => a.name === info.fromAccount);
       const toAcc = info.toAccount ? accounts.find((a) => a.name === info.toAccount) : undefined;
       const revertedFrom = fromAcc ? Math.round((fromAcc.balance + target.amount) * 100) / 100 : null;
@@ -1517,7 +2248,7 @@ export function App() {
           setTransactions((prev) => prev.filter((t) => t.id !== id));
 
           const nowIso = new Date().toISOString();
-          setAccounts((prev) =>
+          const applyRevert = (prev: Account[]) =>
             prev.map((acc) => {
               if (fromAcc && acc.id === fromAcc.id && revertedFrom !== null) {
                 return { ...acc, balance: revertedFrom, updatedAt: nowIso };
@@ -1526,26 +2257,14 @@ export function App() {
                 return { ...acc, balance: revertedTo, updatedAt: nowIso };
               }
               return acc;
-            })
-          );
+            });
 
-          if (isSupabaseConfigured && supabase && user) {
-            await supabase.from('transactions').delete().eq('id', id).eq('user_id', user.id);
-            if (fromAcc && revertedFrom !== null && !fromAcc.id.startsWith('local-')) {
-              await supabase
-                .from('accounts')
-                .update({ balance: revertedFrom })
-                .eq('id', fromAcc.id)
-                .eq('user_id', user.id);
-            }
-            if (toAcc && revertedTo !== null && !toAcc.id.startsWith('local-')) {
-              await supabase
-                .from('accounts')
-                .update({ balance: revertedTo })
-                .eq('id', toAcc.id)
-                .eq('user_id', user.id);
-            }
-          }
+          setAccounts(applyRevert);
+          syncAccountCacheForWorkspace(activeWorkspaceId, applyRevert);
+
+          await deleteTxDb();
+          if (fromAcc && revertedFrom !== null) await updateAccDb(fromAcc, revertedFrom);
+          if (toAcc && revertedTo !== null) await updateAccDb(toAcc, revertedTo);
 
           showToast('Transfer reversed and balances updated.');
         },
@@ -1580,24 +2299,20 @@ export function App() {
         setTransactions((prev) => prev.filter((t) => t.id !== id));
 
         if (matchingAcc && nextBalance !== null) {
-          setAccounts((prev) =>
+          const nowIso = new Date().toISOString();
+          const applyBal = (prev: Account[]) =>
             prev.map((acc) =>
               acc.id === matchingAcc.id
-                ? { ...acc, balance: nextBalance, updatedAt: new Date().toISOString() }
+                ? { ...acc, balance: nextBalance, updatedAt: nowIso }
                 : acc
-            )
-          );
+            );
+          setAccounts(applyBal);
+          syncAccountCacheForWorkspace(activeWorkspaceId, applyBal);
         }
 
-        if (isSupabaseConfigured && supabase && user) {
-          await supabase.from('transactions').delete().eq('id', id).eq('user_id', user.id);
-          if (matchingAcc && nextBalance !== null && !matchingAcc.id.startsWith('local-')) {
-            await supabase
-              .from('accounts')
-              .update({ balance: nextBalance })
-              .eq('id', matchingAcc.id)
-              .eq('user_id', user.id);
-          }
+        await deleteTxDb();
+        if (matchingAcc && nextBalance !== null) {
+          await updateAccDb(matchingAcc, nextBalance);
         }
 
         showToast('Entry deleted and balance updated.');
@@ -1617,8 +2332,9 @@ export function App() {
       ? recurringItems.find((r) => r.id === payload.id)
       : undefined;
 
-    const dbPayload = {
+    const dbPayload: Record<string, any> = {
       user_id: user.id,
+      ...(activeWorkspaceId !== null ? { workspace_id: activeWorkspaceId } : {}),
       name: payload.name,
       kind: payload.kind,
       amount: payload.amount,
@@ -1645,13 +2361,21 @@ export function App() {
     if (isSupabaseConfigured && supabase) {
       const res =
         payload.id && !payload.id.startsWith('local-rec-')
-          ? await supabase
-              .from('recurring_items')
-              .update(dbPayload)
-              .eq('id', payload.id)
-              .eq('user_id', user.id)
-              .select('*')
-              .single()
+          ? activeWorkspaceId
+            ? await supabase
+                .from('recurring_items')
+                .update(dbPayload)
+                .eq('id', payload.id)
+                .eq('workspace_id', activeWorkspaceId)
+                .select('*')
+                .single()
+            : await supabase
+                .from('recurring_items')
+                .update(dbPayload)
+                .eq('id', payload.id)
+                .eq('user_id', user.id)
+                .select('*')
+                .single()
           : await supabase.from('recurring_items').insert(dbPayload).select('*').single();
 
       if (!res.error && res.data) {
@@ -1722,11 +2446,12 @@ export function App() {
         });
 
         if (isSupabaseConfigured && supabase && !item.id.startsWith('local-rec-')) {
-          await supabase
-            .from('recurring_items')
-            .delete()
-            .eq('id', item.id)
-            .eq('user_id', user.id);
+          const delQuery = supabase.from('recurring_items').delete().eq('id', item.id);
+          if (activeWorkspaceId) {
+            await delQuery.eq('workspace_id', activeWorkspaceId);
+          } else {
+            await delQuery.eq('user_id', user.id);
+          }
         }
 
         showToast(`Deleted "${item.name}".`);
@@ -1763,15 +2488,19 @@ export function App() {
     });
 
     if (isSupabaseConfigured && supabase && !item.id.startsWith('local-rec-')) {
-      await supabase
+      const updQuery = supabase
         .from('recurring_items')
         .update({
           paid_cycles: nextPaid,
           skipped_cycles: nextSkipped,
           completed_occurrences: nextCompleted,
         })
-        .eq('id', item.id)
-        .eq('user_id', user.id);
+        .eq('id', item.id);
+      if (activeWorkspaceId) {
+        await updQuery.eq('workspace_id', activeWorkspaceId);
+      } else {
+        await updQuery.eq('user_id', user.id);
+      }
     }
   };
 
@@ -1902,6 +2631,167 @@ export function App() {
     showToast('Telegram Chat ID saved.');
   };
 
+  // Joint Account Pairing & Management Handlers
+  const handleSendPairRequest = async (params: {
+    partnerEmail: string;
+    workspaceName?: string;
+    workspaceId?: string | null;
+  }) => {
+    if (!isSupabaseConfigured || !supabase || !user) {
+      throw new Error('Supabase must be configured to pair accounts.');
+    }
+
+    const { data, error } = await supabase.rpc('send_joint_pair_request', {
+      p_partner_email: params.partnerEmail,
+      p_workspace_name: params.workspaceName || 'Joint Account',
+      p_workspace_id: params.workspaceId || null,
+    });
+
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        setJointSchemaMissing(true);
+        throw new Error(
+          'Run the updated supabase/schema.sql in Supabase SQL Editor first to enable pairing.'
+        );
+      }
+      throw new Error(error.message || 'Could not send pairing request.');
+    }
+
+    await loadJointMetadata(user.id);
+    const recipient = data?.recipient_name || params.partnerEmail;
+    showToast(`Pairing request sent to ${recipient}.`);
+  };
+
+  const handleRespondPairRequest = async (request: JointPairRequest, accept: boolean) => {
+    if (!isSupabaseConfigured || !supabase || !user) return;
+    const { data, error } = await supabase.rpc('respond_joint_pair_request', {
+      p_request_id: request.id,
+      p_accept: accept,
+    });
+
+    if (error) {
+      throw new Error(error.message || 'Could not update pairing request.');
+    }
+
+    const workspaces = await loadJointMetadata(user.id);
+    await loadAllWorkspaceAccountSummaries(user.id, workspaces);
+
+    if (accept) {
+      showToast(
+        `Paired with ${request.requesterName}! "Swap Account" is now ready in the navbar & Profile.`
+      );
+      if (data?.workspace_id) {
+        // Keep current workspace or allow immediate swap; caches are now synced
+      }
+    } else {
+      showToast(`Declined pairing request from ${request.requesterName}.`);
+    }
+  };
+
+  const handleCancelPairRequest = async (request: JointPairRequest) => {
+    if (!isSupabaseConfigured || !supabase || !user) return;
+    const { error } = await supabase.rpc('cancel_joint_pair_request', {
+      p_request_id: request.id,
+    });
+    if (error) {
+      showToast(error.message || 'Could not cancel request.');
+      return;
+    }
+    await loadJointMetadata(user.id);
+    showToast('Pairing request cancelled.');
+  };
+
+  const handleRenameWorkspace = async (workspaceId: string, nextName: string) => {
+    if (!isSupabaseConfigured || !supabase || !user) return;
+    const { error } = await supabase.rpc('rename_joint_workspace', {
+      p_workspace_id: workspaceId,
+      p_name: nextName,
+    });
+    if (error) {
+      throw new Error(error.message || 'Could not rename joint account.');
+    }
+    setJointWorkspaces((prev) =>
+      prev.map((w) => (w.id === workspaceId ? { ...w, name: nextName } : w))
+    );
+    showToast(`Renamed joint account to "${nextName}".`);
+  };
+
+  const handleOptOutWorkspace = (ws: JointWorkspace) => {
+    if (!user) return;
+    const partner = ws.members.find((m) => m.userId !== user.id);
+
+    setConfirmDialog({
+      title: `Stop Pairing & Opt Out of "${ws.name}"?`,
+      message: partner
+        ? `You will leave "${ws.name}" and return to your Personal Account. ${partner.fullName} will keep full access to "${ws.name}" and all its cards, transactions, and bills — just without a pair.`
+        : `You are the only remaining member of "${ws.name}". Opting out will also remove this empty joint account.`,
+      confirmCheckboxLabel: partner
+        ? `I confirm I want to opt out of "${ws.name}" while ${partner.fullName} keeps solo access.`
+        : `I confirm I want to leave and remove "${ws.name}".`,
+      confirmLabel: 'Confirm Opt Out',
+      variant: 'warning',
+      onConfirm: async () => {
+        if (!isSupabaseConfigured || !supabase) return;
+        const { error } = await supabase.rpc('opt_out_joint_workspace', {
+          p_workspace_id: ws.id,
+        });
+        if (error) {
+          showToast(error.message || 'Could not opt out of joint account.');
+          return;
+        }
+        const nextWorkspaces = await loadJointMetadata(user.id);
+        await loadAllWorkspaceAccountSummaries(user.id, nextWorkspaces);
+        if (activeWorkspaceId === ws.id) {
+          setActiveWorkspaceId(null);
+          try {
+            localStorage.removeItem(`fintrack_active_workspace_${user.id}`);
+          } catch {
+            // ignore
+          }
+          await loadWorkspaceData(user.id, null);
+        }
+        showToast(`Opted out of "${ws.name}".`);
+      },
+    });
+  };
+
+  const handleDeleteWorkspace = (ws: JointWorkspace) => {
+    if (!user) return;
+    const partner = ws.members.find((m) => m.userId !== user.id);
+
+    setConfirmDialog({
+      title: `Delete "${ws.name}" Permanently?`,
+      message: partner
+        ? `This will permanently delete "${ws.name}" — including ALL shared cards, balances, transactions, and recurring bills — for BOTH you and ${partner.fullName}. Neither partner will retain access. This cannot be undone.`
+        : `This will permanently delete "${ws.name}" along with all its cards, transactions, and recurring schedules. Your Personal Account will not be affected.`,
+      confirmTextRequired: 'DELETE',
+      confirmLabel: 'Delete Permanently',
+      variant: 'danger',
+      onConfirm: async () => {
+        if (!isSupabaseConfigured || !supabase) return;
+        const { error } = await supabase.rpc('delete_joint_workspace', {
+          p_workspace_id: ws.id,
+        });
+        if (error) {
+          showToast(error.message || 'Could not delete joint account.');
+          return;
+        }
+        const nextWorkspaces = await loadJointMetadata(user.id);
+        await loadAllWorkspaceAccountSummaries(user.id, nextWorkspaces);
+        if (activeWorkspaceId === ws.id) {
+          setActiveWorkspaceId(null);
+          try {
+            localStorage.removeItem(`fintrack_active_workspace_${user.id}`);
+          } catch {
+            // ignore
+          }
+          await loadWorkspaceData(user.id, null);
+        }
+        showToast(`Permanently deleted "${ws.name}".`);
+      },
+    });
+  };
+
   const handleSignOut = async () => {
     await signOut();
     loadedUserIdRef.current = null;
@@ -1909,6 +2799,12 @@ export function App() {
     setAccounts([]);
     setTransactions([]);
     setRecurringItems([]);
+    setJointWorkspaces([]);
+    setPairRequests([]);
+    setActiveWorkspaceId(null);
+    setPersonalAccountsCache([]);
+    setJointAccountsByWorkspace({});
+    setJointSchemaMissing(false);
     setSnoozedKeys([]);
     setSchemaNotice(null);
     lastAutoPromptKeyRef.current = '';
@@ -1938,6 +2834,37 @@ export function App() {
     .forEach((r) => {
       accountBillsCount[r.accountName] = (accountBillsCount[r.accountName] || 0) + 1;
     });
+
+  const activeWorkspace = useMemo(
+    () =>
+      activeWorkspaceId
+        ? jointWorkspaces.find((w) => w.id === activeWorkspaceId) || null
+        : null,
+    [activeWorkspaceId, jointWorkspaces]
+  );
+
+  const incomingPairRequestCount = useMemo(
+    () =>
+      user
+        ? pairRequests.filter((r) => r.status === 'pending' && r.recipientId === user.id).length
+        : 0,
+    [pairRequests, user]
+  );
+
+  const activePartner = useMemo(
+    () =>
+      activeWorkspace && user
+        ? activeWorkspace.members.find((m) => m.userId !== user.id) || null
+        : null,
+    [activeWorkspace, user]
+  );
+
+  const openTransferModal = (
+    mode: 'internal' | 'cross' = 'internal',
+    crossJointId: string | null = null
+  ) => {
+    setTransferModalState({ isOpen: true, mode, crossJointId });
+  };
 
   const openAddEntryModal = (intent: TransactionIntent = 'expense', category?: string) => {
     setAddModalPreset({ intent, category });
@@ -1992,6 +2919,10 @@ export function App() {
         user={user}
         themeMode={themeMode}
         pendingDueCount={allPendingOccurrences.length}
+        jointWorkspaces={jointWorkspaces}
+        activeWorkspaceId={activeWorkspaceId}
+        incomingPairRequestCount={incomingPairRequestCount}
+        onSwitchWorkspace={handleSwitchWorkspace}
         onToggleThemeMode={handleToggleThemeMode}
         onOpenProfileTab={() => {
           setActiveTab('profile');
@@ -2006,6 +2937,45 @@ export function App() {
 
       {/* Main Content with bottom breathing room for floating tab dock + PWA safe area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-[calc(6.5rem+env(safe-area-inset-bottom))] space-y-6 sm:space-y-8">
+        {/* Active Joint Account Banner — clear visual context when managing shared finances */}
+        {activeWorkspace && (
+          <div className="px-4 py-3 rounded-2xl bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-400/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                <Users className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-extrabold text-indigo-950 dark:text-indigo-100 truncate">
+                  {activeWorkspace.name}
+                </div>
+                <div className="text-[11px] text-indigo-700 dark:text-indigo-300 truncate">
+                  {activePartner
+                    ? `Paired with ${activePartner.fullName} · Equal access to all cards, bills & activity`
+                    : 'Solo access (unpaired) · You can re-pair anytime in Profile'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => openTransferModal('cross', activeWorkspace.id)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-slate-800 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-400/30 transition cursor-pointer"
+              >
+                <Send className="w-3 h-3" />
+                <span>Personal ↔ Joint</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchWorkspace(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3 h-3" />
+                <span>Personal</span>
+              </button>
+            </div>
+          </div>
+        )}
         {schemaNotice && (
           <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
             <span>{schemaNotice}</span>
@@ -2053,7 +3023,7 @@ export function App() {
               onOpenSalaryModal={() => openAddEntryModal('income', 'Salary')}
               onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
               onOpenAddModal={() => openAddEntryModal('expense')}
-              onOpenTransferModal={() => setIsTransferModalOpen(true)}
+              onOpenTransferModal={() => openTransferModal('internal')}
               onEditFeaturedAccount={(acc) => setEditingAccount(acc)}
               onSwapHeroWith={handleSwapHeroWith}
               isSwapMode={isSwapMode}
@@ -2399,13 +3369,22 @@ export function App() {
           </div>
         )}
 
-        {/* TAB 3: Profile & Recent Activity */}
+        {/* TAB 3: Profile, Joint Account Pairing & Recent Activity */}
         {activeTab === 'profile' && (
-          <div className="space-y-8 animate-in fade-in duration-200">
+          <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-200">
             <ProfilePanel
               user={user}
               themeMode={themeMode}
               themePalette={themePalette}
+              hasJointAccount={jointWorkspaces.length > 0}
+              isViewingJoint={activeWorkspaceId !== null}
+              onSwapAccount={() => {
+                if (activeWorkspaceId) {
+                  handleSwitchWorkspace(null);
+                } else if (jointWorkspaces[0]) {
+                  handleSwitchWorkspace(jointWorkspaces[0].id);
+                }
+              }}
               onChangeThemeMode={(m) => setThemeMode(m)}
               onChangeThemePalette={(p) => setThemePalette(p)}
               onOpenTelegramModal={() => setIsTelegramModalOpen(true)}
@@ -2413,9 +3392,34 @@ export function App() {
               onSaveProfile={handleSaveProfile}
             />
 
+            <JointAccountSection
+              user={user}
+              jointWorkspaces={jointWorkspaces}
+              activeWorkspaceId={activeWorkspaceId}
+              pairRequests={pairRequests}
+              schemaNotice={jointSchemaMissing}
+              onRetrySync={() =>
+                loadUserData(
+                  user.id,
+                  { full_name: user.fullName, avatar_url: user.avatarUrl },
+                  user.email,
+                  true
+                )
+              }
+              onSendPairRequest={handleSendPairRequest}
+              onRespondPairRequest={handleRespondPairRequest}
+              onCancelPairRequest={handleCancelPairRequest}
+              onSwitchWorkspace={handleSwitchWorkspace}
+              onOpenCrossTransfer={(wsId) => openTransferModal('cross', wsId)}
+              onRenameWorkspace={handleRenameWorkspace}
+              onOptOutWorkspace={handleOptOutWorkspace}
+              onDeleteWorkspace={handleDeleteWorkspace}
+            />
+
             <TransactionList
               transactions={transactions}
               accounts={sortedAccounts}
+              isJointWorkspace={activeWorkspaceId !== null}
               onDeleteTransaction={handleDeleteTransaction}
             />
           </div>
@@ -2452,10 +3456,20 @@ export function App() {
       />
 
       <TransferModal
-        isOpen={isTransferModalOpen}
+        isOpen={transferModalState.isOpen}
         accounts={sortedAccounts}
+        activeWorkspaceId={activeWorkspaceId}
+        personalAccounts={
+          activeWorkspaceId === null ? sortedAccounts : personalAccountsCache
+        }
+        jointWorkspaces={jointWorkspaces}
+        jointAccountsByWorkspace={jointAccountsByWorkspace}
         initialFromAccount={featuredAccount?.name}
-        onClose={() => setIsTransferModalOpen(false)}
+        initialMode={transferModalState.mode}
+        initialCrossJointId={transferModalState.crossJointId}
+        onClose={() =>
+          setTransferModalState((prev) => ({ ...prev, isOpen: false }))
+        }
         onTransfer={handleTransferFunds}
       />
 

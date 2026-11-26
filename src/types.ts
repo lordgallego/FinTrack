@@ -8,6 +8,7 @@ export const TOTAL_BALANCE_CARD_ID = 'total_balance' as const;
 
 export interface Account {
   id: string;
+  workspaceId?: string | null;
   name: AccountName;
   bankId: string;
   accountType: string;
@@ -23,6 +24,8 @@ export interface Account {
 export interface Transaction {
   id: string;
   userId?: string;
+  workspaceId?: string | null;
+  actorName?: string | null;
   accountName: AccountName;
   amount: number;
   intent: TransactionIntent;
@@ -47,6 +50,7 @@ export type DurationType = 'ongoing' | 'fixed_count' | 'until_date';
 export interface RecurringItem {
   id: string;
   userId?: string;
+  workspaceId?: string | null;
   name: string;
   kind: RecurringKind;
   amount: number;
@@ -84,6 +88,39 @@ export interface UserProfile {
   telegramUsername?: string | null;
   themeMode?: ThemeMode;
   themePalette?: ThemePalette;
+}
+
+export interface JointMember {
+  userId: string;
+  fullName: string;
+  email: string;
+  avatarUrl?: string | null;
+  joinedAt: string;
+}
+
+export interface JointWorkspace {
+  id: string;
+  name: string;
+  createdBy?: string | null;
+  createdAt: string;
+  members: JointMember[];
+}
+
+export type PairRequestStatus = 'pending' | 'accepted' | 'declined' | 'cancelled';
+
+export interface JointPairRequest {
+  id: string;
+  requesterId: string;
+  requesterEmail: string;
+  requesterName: string;
+  recipientId?: string | null;
+  recipientEmail: string;
+  recipientName?: string | null;
+  workspaceId?: string | null;
+  workspaceName: string;
+  status: PairRequestStatus;
+  createdAt: string;
+  respondedAt?: string | null;
 }
 
 export type CategoryColorMap = Record<string, { bg: string; text: string; border: string }>;
