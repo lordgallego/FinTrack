@@ -1,23 +1,20 @@
 import { Account } from '@/types';
-import { ExpenseCategory } from '@/lib/categories';
-import { supabase } from '@/lib/supabase';
+import { ParsedReceiptData, parsePhilippineReceipt } from '@/utils/receiptParser';
 
-export interface ReceiptScanData {
-  merchant: string;
-  amount: number;
-  date: string; // YYYY-MM-DD
-  category: ExpenseCategory;
-  payment_method: string | null;
-  notes: string;
-  is_receipt: boolean;
+export type ReceiptScanData = ParsedReceiptData;
+
+export interface PreprocessedReceiptImage {
+  ocrDataUrl: string;
+  previewUrl: string;
+  wasDarkMode: boolean;
+  width: number;
+  height: number;
+  originalSizeKB: number;
 }
 
-export interface OptimizedReceiptImage {
-  base64: string;
-  mimeType: string;
-  previewUrl: string;
-  originalSizeKB: number;
-  compressedSizeKB: number;
+export interface OcrProgressUpdate {
+  label: string;
+  percent: number; // 0 to 100
 }
 
 const ALLOWED_MIME_TYPES = new Set([
@@ -30,25 +27,16 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 
 const ALLOWED_EXTENSIONS = /\.(jpe?g|png|webp|heic|heif)$/i;
-const MAX_ORIGINAL_BYTES = 20 * 1024 * 1024; // 20 MB raw photo guard
-const MAX_DIMENSION = 1280;
-const JPEG_QUALITY = 0.8;
-
-function isHeicFile(file: File): boolean {
-  const type = (file.type || '').toLowerCase();
-  return (
-    type === 'image/heic' ||
-    type === 'image/heif' ||
-    /\.(heic|heif)$/i.test(file.name || '')
-  );
-}
+const MAX_ORIGINAL_BYTES = 20 * 1024 * 1024; // 20 MB guard
+const MAX_OCR_WIDTH = 1600;
+const MAX_PREVIEW_SIDE = 640;
+const CONTRAST_FACTOR = 1.35;
 
 export function validateReceiptFile(file: File): string | null {
   if (!file) return 'No file selected.';
   const mime = (file.type || '').toLowerCase();
   const nameMatches = ALLOWED_EXTENSIONS.test(file.name || '');
 
-  // Explicitly reject SVG or non-supported image formats even if MIME starts with image/
   if (mime === 'image/svg+xml' || /\.svg$/i.test(file.name || '')) {
     return 'SVG files are not supported. Please choose a JPG, PNG, WebP, or HEIC photo.';
   }
@@ -64,35 +52,34 @@ export function validateReceiptFile(file: File): string | null {
   return null;
 }
 
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('Could not read selected file.'));
-      }
-    };
-    reader.onerror = () => reject(new Error('Could not read selected file.'));
-    reader.readAsDataURL(file);
-  });
-}
-
 function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('Unable to decode image in this browser.'));
+    img.onerror = () =>
+      reject(
+        new Error(
+          'Unable to open this image format in your browser. Please try a JPG, PNG, or WebP photo.'
+        )
+      );
     img.src = src;
   });
 }
 
+function clampByte(val: number): number {
+  if (val < 0) return 0;
+  if (val > 255) return 255;
+  return val | 0;
+}
+
 /**
- * Validates, resizes (max 1280px), and compresses a receipt photo to JPEG (~0.8 quality)
- * client-side so mobile photos upload quickly and stay well within API payload limits.
+ * Preprocesses a receipt photo or e-wallet screenshot client-side on an HTML <canvas>:
+ * 1. Resizes large images to max width 1600px (keeping aspect ratio).
+ * 2. Detects dark-mode screenshots (average pixel luminance < 128) and inverts RGB
+ *    so Tesseract always reads dark text on a light background.
+ * 3. Converts to grayscale and applies a mild contrast boost to sharpen fonts & thermal print.
  */
-export async function optimizeReceiptImage(file: File): Promise<OptimizedReceiptImage> {
+export async function preprocessReceiptImage(file: File): Promise<PreprocessedReceiptImage> {
   const validationError = validateReceiptFile(file);
   if (validationError) {
     throw new Error(validationError);
@@ -104,118 +91,190 @@ export async function optimizeReceiptImage(file: File): Promise<OptimizedReceipt
   try {
     const img = await loadImageElement(objectUrl);
 
-    const width = img.naturalWidth || img.width;
-    const height = img.naturalHeight || img.height;
-    if (!width || !height) {
+    const naturalW = img.naturalWidth || img.width;
+    const naturalH = img.naturalHeight || img.height;
+    if (!naturalW || !naturalH) {
       throw new Error('Could not read image dimensions.');
     }
 
-    const longestSide = Math.max(width, height);
-    const scale = longestSide > MAX_DIMENSION ? MAX_DIMENSION / longestSide : 1;
-    const targetW = Math.max(1, Math.round(width * scale));
-    const targetH = Math.max(1, Math.round(height * scale));
+    // 1. Resize to max width 1600px (keep aspect ratio; never upscale)
+    const scale = naturalW > MAX_OCR_WIDTH ? MAX_OCR_WIDTH / naturalW : 1;
+    const targetW = Math.max(1, Math.round(naturalW * scale));
+    const targetH = Math.max(1, Math.round(naturalH * scale));
 
     const canvas = document.createElement('canvas');
     canvas.width = targetW;
     canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
       throw new Error('Your browser could not prepare the receipt image.');
     }
 
-    // Fill white background before drawing so transparent PNGs flatten cleanly
+    // Flatten transparency onto white before reading pixels
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, targetW, targetH);
     ctx.drawImage(img, 0, 0, targetW, targetH);
 
-    const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
-    const base64 = dataUrl.replace(/^data:image\/jpeg;base64,/, '');
-    const compressedSizeKB = Math.max(1, Math.round((base64.length * 3) / 4 / 1024));
+    // Create a clean natural thumbnail preview for the UI before grayscale/inversion
+    const previewScale = Math.min(1, MAX_PREVIEW_SIDE / Math.max(targetW, targetH));
+    const previewCanvas = document.createElement('canvas');
+    previewCanvas.width = Math.max(1, Math.round(targetW * previewScale));
+    previewCanvas.height = Math.max(1, Math.round(targetH * previewScale));
+    const previewCtx = previewCanvas.getContext('2d');
+    if (previewCtx) {
+      previewCtx.drawImage(canvas, 0, 0, previewCanvas.width, previewCanvas.height);
+    }
+    const previewUrl = previewCtx
+      ? previewCanvas.toDataURL('image/jpeg', 0.78)
+      : canvas.toDataURL('image/jpeg', 0.78);
 
-    return {
-      base64,
-      mimeType: 'image/jpeg',
-      previewUrl: dataUrl,
-      originalSizeKB,
-      compressedSizeKB,
-    };
-  } catch (err) {
-    // Graceful HEIC fallback on browsers (e.g. desktop Chrome) that cannot decode HEIC to canvas:
-    // send raw HEIC directly to Gemini Vision (which natively supports image/heic) if <= 3.2 MB
-    if (isHeicFile(file)) {
-      if (file.size <= 3.2 * 1024 * 1024) {
-        const dataUrl = await readFileAsDataUrl(file);
-        const base64 = dataUrl.replace(/^data:[^;]+;base64,/, '');
-        return {
-          base64,
-          mimeType: 'image/heic',
-          previewUrl: '',
-          originalSizeKB,
-          compressedSizeKB: originalSizeKB,
-        };
+    // 2. Measure average luminance to detect dark-mode screenshots
+    const imageData = ctx.getImageData(0, 0, targetW, targetH);
+    const data = imageData.data;
+    const pixelCount = targetW * targetH;
+
+    let totalLuminance = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      totalLuminance += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    }
+    const avgLuminance = pixelCount > 0 ? totalLuminance / pixelCount : 255;
+    const wasDarkMode = avgLuminance < 128;
+
+    // 3. Invert dark-mode images, convert to grayscale, and apply mild contrast boost
+    for (let i = 0; i < data.length; i += 4) {
+      let r = data[i];
+      let g = data[i + 1];
+      let b = data[i + 2];
+
+      if (wasDarkMode) {
+        r = 255 - r;
+        g = 255 - g;
+        b = 255 - b;
       }
-      throw new Error(
-        'This HEIC photo is too large to send directly from this browser. Please convert it to JPG or take a photo on mobile.'
-      );
+
+      const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+      const boosted = clampByte((gray - 128) * CONTRAST_FACTOR + 128);
+
+      data[i] = boosted;
+      data[i + 1] = boosted;
+      data[i + 2] = boosted;
+      data[i + 3] = 255;
     }
 
-    if (err instanceof Error) throw err;
-    throw new Error('Could not process this image. Please try another photo.');
+    ctx.putImageData(imageData, 0, 0);
+    const ocrDataUrl = canvas.toDataURL('image/png');
+
+    return {
+      ocrDataUrl,
+      previewUrl,
+      wasDarkMode,
+      width: targetW,
+      height: targetH,
+      originalSizeKB,
+    };
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
 }
 
-export async function scanReceiptViaApi(params: {
-  imageBase64: string;
-  mimeType: string;
+/**
+ * Runs 100% client-side OCR via lazy-loaded tesseract.js (eng) with live progress
+ * and clean AbortSignal cancellation. Zero API keys or backend requests!
+ */
+export async function runLocalReceiptOcr(params: {
+  ocrDataUrl: string;
   today: string;
+  onProgress?: (update: OcrProgressUpdate) => void;
   signal?: AbortSignal;
 }): Promise<ReceiptScanData> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+  const { ocrDataUrl, today, onProgress, signal } = params;
+
+  const createAbortError = () => {
+    const err = new Error('Scan cancelled.');
+    err.name = 'AbortError';
+    return err;
   };
 
-  if (supabase) {
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (session?.access_token) {
-        headers.Authorization = `Bearer ${session.access_token}`;
-      }
-    } catch {
-      // Proceed without bearer if session fetch fails; server will enforce auth if configured
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+
+  onProgress?.({ label: 'Preparing scanner...', percent: 8 });
+
+  // Dynamic import ensures tesseract.js is lazy-loaded only when the user actually scans
+  const { createWorker } = await import('tesseract.js');
+
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+
+  let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
+  let aborted = false;
+
+  const handleAbort = () => {
+    aborted = true;
+    if (worker) {
+      const w = worker;
+      worker = null;
+      w.terminate().catch(() => {});
+    }
+  };
+
+  signal?.addEventListener('abort', handleAbort, { once: true });
+
+  try {
+    worker = await createWorker('eng', 1, {
+      logger: (msg) => {
+        if (aborted || signal?.aborted) return;
+        const pct = Math.max(0, Math.min(100, Math.round((msg.progress || 0) * 100)));
+
+        if (msg.status === 'recognizing text') {
+          const scaled = 35 + Math.round(pct * 0.65);
+          onProgress?.({
+            label: `Reading receipt... ${pct}%`,
+            percent: Math.min(99, scaled),
+          });
+        } else if (msg.status === 'loading language traineddata') {
+          onProgress?.({
+            label: pct > 0 ? `Preparing scanner... ${pct}%` : 'Preparing scanner...',
+            percent: Math.max(12, Math.round(pct * 0.32)),
+          });
+        } else {
+          onProgress?.({
+            label: 'Preparing scanner...',
+            percent: Math.max(10, Math.min(34, Math.round(pct * 0.34))),
+          });
+        }
+      },
+    });
+
+    if (aborted || signal?.aborted) {
+      throw createAbortError();
+    }
+
+    onProgress?.({ label: 'Reading receipt... 0%', percent: 35 });
+
+    const { data } = await worker.recognize(ocrDataUrl);
+
+    if (aborted || signal?.aborted) {
+      throw createAbortError();
+    }
+
+    onProgress?.({ label: 'Extracting details...', percent: 100 });
+    return parsePhilippineReceipt(data.text || '', today);
+  } catch (err) {
+    if (aborted || signal?.aborted) {
+      throw createAbortError();
+    }
+    throw err;
+  } finally {
+    signal?.removeEventListener('abort', handleAbort);
+    if (worker) {
+      const w = worker;
+      worker = null;
+      await w.terminate().catch(() => {});
     }
   }
-
-  const response = await fetch('/api/scan-receipt', {
-    method: 'POST',
-    headers,
-    signal: params.signal,
-    body: JSON.stringify({
-      imageBase64: params.imageBase64,
-      mimeType: params.mimeType,
-      today: params.today,
-    }),
-  });
-
-  const payload: any = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    throw new Error(
-      payload?.error ||
-        (response.status === 404
-          ? 'Receipt scanning endpoint (/api/scan-receipt) is unavailable.'
-          : 'Could not scan this receipt. Please try again or enter details manually.')
-    );
-  }
-
-  if (!payload?.data) {
-    throw new Error('Unexpected response from receipt scanner. Please enter details manually.');
-  }
-
-  return payload.data as ReceiptScanData;
 }
 
 /**
@@ -242,8 +301,8 @@ export function matchAccountFromPaymentMethod(
 
   // 2. Common Philippine payment aliases
   const aliasBankChecks: Array<[RegExp, string]> = [
-    [/\bcash\b|\bpeso\b/i, 'cash'],
-    [/\bgcash\b/i, 'gcash'],
+    [/(?<!g)\bcash\b|\bpeso\b/i, 'cash'],
+    [/\bg[\s-]?cash\b/i, 'gcash'],
     [/\bmaya\b|\bpaymaya\b/i, 'maya'],
     [/\bmaribank\b|\bseabank\b/i, 'maribank'],
     [/\bgotyme\b/i, 'gotyme'],

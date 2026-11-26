@@ -7,13 +7,13 @@ import {
   Loader2,
   Receipt,
   RotateCcw,
-  Sparkles,
+  ScanLine,
   X,
 } from 'lucide-react';
 import {
-  optimizeReceiptImage,
+  preprocessReceiptImage,
   ReceiptScanData,
-  scanReceiptViaApi,
+  runLocalReceiptOcr,
 } from '@/lib/receiptImage';
 
 interface ReceiptScannerPanelProps {
@@ -36,7 +36,9 @@ export const ReceiptScannerPanel: React.FC<ReceiptScannerPanelProps> = ({
   const [isExpanded, setIsExpanded] = useState(defaultExpanded);
   const [status, setStatus] = useState<ScanStatus>('idle');
   const [previewUrl, setPreviewUrl] = useState<string>('');
-  const [sizeInfo, setSizeInfo] = useState<string>('');
+  const [progressLabel, setProgressLabel] = useState<string>('Preparing scanner...');
+  const [progressPercent, setProgressPercent] = useState<number>(0);
+  const [wasDarkMode, setWasDarkMode] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [lastResult, setLastResult] = useState<ReceiptScanData | null>(null);
 
@@ -67,7 +69,9 @@ export const ReceiptScannerPanel: React.FC<ReceiptScannerPanelProps> = ({
     resetInputs();
     setStatus('idle');
     setPreviewUrl('');
-    setSizeInfo('');
+    setProgressLabel('Preparing scanner...');
+    setProgressPercent(0);
+    setWasDarkMode(false);
     setStatusMessage('');
     setLastResult(null);
     if (collapse) {
@@ -91,27 +95,34 @@ export const ReceiptScannerPanel: React.FC<ReceiptScannerPanelProps> = ({
 
     setIsExpanded(true);
     setStatus('scanning');
+    setProgressLabel('Optimizing image...');
+    setProgressPercent(5);
+    setWasDarkMode(false);
     setStatusMessage('');
     setLastResult(null);
 
     try {
-      const optimized = await optimizeReceiptImage(file);
+      const prepared = await preprocessReceiptImage(file);
       if (controller.signal.aborted) return;
 
-      setPreviewUrl(optimized.previewUrl);
-      setSizeInfo(`${optimized.compressedSizeKB} KB`);
+      setPreviewUrl(prepared.previewUrl);
+      setWasDarkMode(prepared.wasDarkMode);
 
-      const extracted = await scanReceiptViaApi({
-        imageBase64: optimized.base64,
-        mimeType: optimized.mimeType,
+      const extracted = await runLocalReceiptOcr({
+        ocrDataUrl: prepared.ocrDataUrl,
         today: todayStr,
         signal: controller.signal,
+        onProgress: ({ label, percent }) => {
+          setProgressLabel(label);
+          setProgressPercent(percent);
+        },
       });
 
       if (controller.signal.aborted) return;
 
       if (!extracted.is_receipt) {
-        const msg = "This doesn't look like a receipt. Try another photo or enter details manually.";
+        const msg =
+          "This doesn't look like a receipt. Try a clearer photo/screenshot or enter details manually.";
         setStatus('not_receipt');
         setStatusMessage(msg);
         onScanError?.("This doesn't look like a receipt.");
@@ -172,15 +183,15 @@ export const ReceiptScannerPanel: React.FC<ReceiptScannerPanelProps> = ({
               <div className="text-xs sm:text-sm font-bold flex items-center gap-1.5">
                 <span>Scan Receipt</span>
                 <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-accent/15 text-accent">
-                  AI
+                  OCR
                 </span>
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                Take a photo or upload from gallery to auto-fill
+                Take a photo or upload an e-wallet screenshot to auto-fill
               </div>
             </div>
           </div>
-          <Sparkles className="w-4 h-4 text-accent shrink-0" />
+          <ScanLine className="w-4 h-4 text-accent shrink-0" />
         </button>
       ) : (
         <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/90 dark:bg-slate-950/70 space-y-3 animate-in fade-in duration-150">
@@ -189,6 +200,9 @@ export const ReceiptScannerPanel: React.FC<ReceiptScannerPanelProps> = ({
             <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
               <Receipt className="w-4 h-4 text-accent" />
               <span>Scan Receipt</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-200/80 dark:bg-white/10 text-slate-600 dark:text-slate-300">
+                On-Device
+              </span>
             </div>
             <button
               type="button"
@@ -223,12 +237,12 @@ export const ReceiptScannerPanel: React.FC<ReceiptScannerPanelProps> = ({
                 </button>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
-                Supports JPG, PNG, WebP &amp; HEIC · Auto-resized before upload
+                Works on GCash, Maya, Grab, Shopee &amp; paper receipts · 100% private on-device OCR
               </p>
             </div>
           )}
 
-          {/* Scanning State: Clean preview + loading state + Cancel */}
+          {/* Scanning State: Preview + live streamed progress + Cancel */}
           {status === 'scanning' && (
             <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-white/10">
               <div className="w-16 h-20 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-white/10 shrink-0 relative flex items-center justify-center">
@@ -236,7 +250,7 @@ export const ReceiptScannerPanel: React.FC<ReceiptScannerPanelProps> = ({
                   <img
                     src={previewUrl}
                     alt="Receipt preview"
-                    className="w-full h-full object-cover opacity-75"
+                    className="w-full h-full object-cover opacity-80"
                   />
                 ) : (
                   <Receipt className="w-6 h-6 text-slate-400" />
@@ -246,19 +260,31 @@ export const ReceiptScannerPanel: React.FC<ReceiptScannerPanelProps> = ({
                 </div>
               </div>
 
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <span>Scanning receipt...</span>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                    {progressLabel}
+                  </span>
                 </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Extracting merchant, total, date &amp; items
-                  {sizeInfo ? ` (${sizeInfo})` : ''}
-                </p>
-                <div className="pt-1">
+
+                {/* Live OCR Progress Bar */}
+                <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-accent transition-all duration-200"
+                    style={{ width: `${Math.max(6, progressPercent)}%` }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                    {wasDarkMode
+                      ? 'Dark-mode enhanced for OCR'
+                      : 'Running private on-device OCR'}
+                  </span>
                   <button
                     type="button"
                     onClick={() => handleCancelOrRetake(false)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer shrink-0"
                   >
                     <X className="w-3 h-3" />
                     <span>Cancel</span>
@@ -285,7 +311,8 @@ export const ReceiptScannerPanel: React.FC<ReceiptScannerPanelProps> = ({
                 </div>
                 <div className="text-[11px] text-emerald-700 dark:text-emerald-300/90 truncate">
                   {lastResult.merchant || 'Receipt detected'}
-                  {lastResult.payment_method ? ` · Paid via ${lastResult.payment_method}` : ''}
+                  {lastResult.payment_method ? ` · ${lastResult.payment_method}` : ''}
+                  {lastResult.amount <= 0 ? ' · Enter total manually' : ''}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <button
