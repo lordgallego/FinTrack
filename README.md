@@ -1,4 +1,4 @@
-# FinTrack — Smart Philippine Expense & Account Tracker
+# GastoTaka — Smart Philippine Expense & Account Tracker
 
 A modern personal finance web application tailored for Philippine accounts (**Cash**, **Landbank**, **GCash**, plus 17+ major PH banks & e-wallets with official logos), powered by **Supabase** (Auth + Row Level Security) and integrated with **Telegram** via **Activepieces**.
 
@@ -12,7 +12,7 @@ A modern personal finance web application tailored for Philippine accounts (**Ca
 * **Salary Income & Recurring Bills with Due-Date Confirmation:**
   * Track recurring bills (exact or variable estimated ranges like `₱1,700–₱1,800`), due days/dates, charged account cards, and durations (Ongoing, Fixed Installments, or Until End Date).
   * Schedule regular paydays or log salary income immediately when it comes in.
-  * **Automatic Due Confirmation Popup:** Once a bill's due date (or salary payday) passes, FinTrack pops up a confirmation prompt so you can verify the actual amount paid and deduct/credit the assigned account card.
+  * **Automatic Due Confirmation Popup:** Once a bill's due date (or salary payday) passes, GastoTaka pops up a confirmation prompt so you can verify the actual amount paid and deduct/credit the assigned account card.
 * **Smart Telegram Integration:**
   * Connect your Telegram bot with a 1-click deep link (`/start <user_id>`).
   * Supports natural language expense logging processed through Activepieces + Gemini AI.

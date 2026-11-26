@@ -1,4 +1,4 @@
--- FinTrack Supabase Schema & Row Level Security (RLS)
+-- GastoTaka Supabase Schema & Row Level Security (RLS)
 -- Safe to re-run (idempotent migration).
 -- Credentials (passwords, tokens, hashes) are NEVER stored in public tables.
 -- Supabase Auth manages all credentials securely inside auth.users (bcrypt + JWT).
@@ -458,7 +458,7 @@ begin
   limit 1;
 
   if v_target_user_id is null then
-    raise exception 'No FinTrack account found for %. Ask your partner to create an account first.', v_target_email;
+    raise exception 'No GastoTaka account found for %. Ask your partner to create an account first.', v_target_email;
   end if;
 
   -- If inviting into an existing joint workspace, verify caller is a member and check limits

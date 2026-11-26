@@ -1,5 +1,6 @@
 {
-  "name": "expense-tracker",
+  "name": "gastotaka",
+  "description": "GastoTaka — Smart Philippine Personal & Joint Finance Tracker",
   "private": true,
   "version": "1.0.0",
   "type": "module",

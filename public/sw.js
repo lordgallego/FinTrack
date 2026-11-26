@@ -1,10 +1,11 @@
-const CACHE_NAME = 'fintrack-shell-v1';
+const CACHE_NAME = 'gastotaka-shell-v1';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
-  '/logo.png',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
+  '/favicon.png',
+  '/gastotaka-logo.png',
+  '/icons/gastotaka-192.png',
+  '/icons/gastotaka-512.png',
 ];
 
 self.addEventListener('install', (event) => {

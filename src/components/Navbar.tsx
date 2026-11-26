@@ -71,12 +71,12 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Clean Brand + Active Joint Badge */}
         <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
           <img
-            src="/logo.png"
-            alt="FinTrack"
-            className="w-8 h-8 rounded-xl object-contain ring-1 ring-slate-200 dark:ring-white/15 bg-slate-900 shrink-0"
+            src="/gastotaka-logo.png"
+            alt="GastoTaka Logo"
+            className="w-8 h-8 rounded-xl object-cover ring-1 ring-slate-200 dark:ring-white/15 shrink-0"
           />
           <span className="font-extrabold text-base sm:text-lg tracking-tight text-slate-900 dark:text-white truncate">
-            FinTrack
+            GastoTaka
           </span>
           {activeJoint && (
             <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-400/30 truncate max-w-[160px]">

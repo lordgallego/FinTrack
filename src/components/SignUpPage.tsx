@@ -105,12 +105,12 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
       <header className="max-w-7xl w-full mx-auto px-6 py-6 flex items-center justify-between relative z-10">
         <div className="flex items-center gap-2.5">
           <img
-            src="/logo.png"
-            alt="FinTrack"
-            className="w-9 h-9 rounded-xl object-contain shadow-sm ring-1 ring-slate-200 dark:ring-white/10 bg-slate-900"
+            src="/gastotaka-logo.png"
+            alt="GastoTaka Logo"
+            className="w-9 h-9 rounded-xl object-cover shadow-sm ring-1 ring-slate-200 dark:ring-white/10"
           />
           <span className="font-extrabold text-xl tracking-tight text-slate-900 dark:text-white">
-            FinTrack
+            GastoTaka
           </span>
         </div>
 
@@ -131,11 +131,11 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
       {/* Main Sign-Up Card */}
       <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-8 flex flex-col items-center justify-center relative z-10">
         <div className="w-full max-w-md p-8 sm:p-10 rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900/85 shadow-xl dark:shadow-2xl relative">
-          <div className="w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-5 shadow-md ring-1 ring-slate-200 dark:ring-white/10 bg-slate-950 p-2.5">
+          <div className="w-14 h-14 rounded-2xl overflow-hidden mx-auto mb-5 shadow-md ring-1 ring-slate-200 dark:ring-white/10">
             <img
-              src="/logo.png"
-              alt="FinTrack"
-              className="w-full h-full object-contain rounded-xl"
+              src="/gastotaka-logo.png"
+              alt="GastoTaka Logo"
+              className="w-full h-full object-cover"
             />
           </div>
 
@@ -389,7 +389,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
       </main>
 
       <footer className="max-w-7xl w-full mx-auto px-6 py-6 text-center text-xs text-slate-400 relative z-10">
-        © 2026 FinTrack
+        © 2026 GastoTaka
       </footer>
     </div>
   );

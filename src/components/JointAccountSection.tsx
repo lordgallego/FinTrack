@@ -84,7 +84,7 @@ export const JointAccountSection: React.FC<JointAccountSectionProps> = ({
     setErrorMsg(null);
     const trimmedEmail = partnerEmail.trim().toLowerCase();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setErrorMsg('Please enter your partner’s FinTrack account email address.');
+      setErrorMsg('Please enter your partner’s GastoTaka account email address.');
       return;
     }
 
@@ -459,7 +459,7 @@ export const JointAccountSection: React.FC<JointAccountSectionProps> = ({
                       required
                       value={reinviteEmail}
                       onChange={(e) => setReinviteEmail(e.target.value)}
-                      placeholder="Partner's FinTrack email address"
+                      placeholder="Partner's GastoTaka email address"
                       className="flex-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-white/10 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-accent"
                     />
                     <div className="flex items-center gap-2">
@@ -548,7 +548,7 @@ export const JointAccountSection: React.FC<JointAccountSectionProps> = ({
                 <span>Send a Pairing Request</span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Enter the email your partner uses for FinTrack. Once they accept, you&apos;ll both
+                Enter the email your partner uses for GastoTaka. Once they accept, you&apos;ll both
                 get a shared Joint Account and a Swap Account toggle.
               </p>
             </div>
