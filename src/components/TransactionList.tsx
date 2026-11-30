@@ -10,6 +10,9 @@ interface TransactionListProps {
   accounts: Account[];
   isJointWorkspace?: boolean;
   onDeleteTransaction: (id: string) => void;
+  limit?: number;
+  onViewAll?: () => void;
+  id?: string;
 }
 
 export const TransactionList: React.FC<TransactionListProps> = ({
@@ -17,7 +20,11 @@ export const TransactionList: React.FC<TransactionListProps> = ({
   accounts,
   isJointWorkspace = false,
   onDeleteTransaction,
+  limit,
+  onViewAll,
+  id,
 }) => {
+  const isCompact = typeof limit === 'number' && limit > 0;
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedAccount, setSelectedAccount] = useState<string>('all');
   const [selectedIntent, setSelectedIntent] = useState<string>('all');
@@ -62,70 +69,99 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     return matchesSearch && matchesAccount && matchesIntent;
   });
 
+  const displayed = isCompact ? transactions.slice(0, limit) : filtered;
+
   const getBankId = (accName: string) =>
     accounts.find((a) => a.name === accName)?.bankId || accName;
 
   return (
-    <div className="p-4 sm:p-6 rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-slate-900/60 shadow-sm dark:shadow-2xl space-y-4 sm:space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-        <div>
-          <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white tracking-tight">
+    <div
+      id={id}
+      className="p-4 sm:p-6 rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-slate-900/60 shadow-sm dark:shadow-2xl space-y-4 sm:space-y-5 overflow-hidden"
+    >
+      <div
+        className={
+          isCompact
+            ? 'flex items-center justify-between gap-3'
+            : 'flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4'
+        }
+      >
+        <div className="min-w-0">
+          <h2 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white tracking-tight">
             {isJointWorkspace ? 'Joint Activity' : 'Recent Activity'}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Expenses, salary deposits, transfers, and balance adjustments
+            {isCompact
+              ? transactions.length === 0
+                ? 'Your latest logged entries will appear here'
+                : `Last ${Math.min(limit, transactions.length)} of ${transactions.length} ${transactions.length === 1 ? 'entry' : 'entries'
+                }`
+              : 'Expenses, salary deposits, transfers, and balance adjustments'}
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Search..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-8 pr-3 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-accent w-full sm:w-52 transition"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-            <select
-              value={selectedAccount}
-              onChange={(e) => setSelectedAccount(e.target.value)}
-              className="px-2.5 sm:px-3 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-accent"
+        {isCompact ? (
+          onViewAll && transactions.length > 0 ? (
+            <button
+              type="button"
+              onClick={onViewAll}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-white/10 transition cursor-pointer shrink-0"
             >
-              <option value="all">All Accounts</option>
-              {accountFilterOptions.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
+              <span>View all</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          ) : null
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Search..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="pl-8 pr-3 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-accent w-full sm:w-52 transition"
+              />
+            </div>
 
-            <select
-              value={selectedIntent}
-              onChange={(e) => setSelectedIntent(e.target.value)}
-              className="px-2.5 sm:px-3 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-accent"
-            >
-              <option value="all">All Types</option>
-              <option value="expense">Expenses</option>
-              <option value="income">Income</option>
-              <option value="transfer">Transfers</option>
-              <option value="edit_balance">Adjustments</option>
-            </select>
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+              <select
+                value={selectedAccount}
+                onChange={(e) => setSelectedAccount(e.target.value)}
+                className="px-2.5 sm:px-3 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-accent"
+              >
+                <option value="all">All Accounts</option>
+                {accountFilterOptions.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={selectedIntent}
+                onChange={(e) => setSelectedIntent(e.target.value)}
+                className="px-2.5 sm:px-3 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-accent"
+              >
+                <option value="all">All Types</option>
+                <option value="expense">Expenses</option>
+                <option value="income">Income</option>
+                <option value="transfer">Transfers</option>
+                <option value="edit_balance">Adjustments</option>
+              </select>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Minimal, Clean Feed — Bank Logo as the single visual anchor per row */}
       <div className="divide-y divide-slate-100 dark:divide-white/5">
-        {filtered.length === 0 ? (
-          <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">
-            No transactions found.
+        {displayed.length === 0 ? (
+          <div className={isCompact ? 'py-7 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400' : 'py-12 text-center text-sm text-slate-500 dark:text-slate-400'}>
+            No transactions yet.
           </div>
         ) : (
-          filtered.map((t) => {
+          displayed.map((t) => {
             const isExpense = t.intent === 'expense';
             const isIncome = t.intent === 'income';
             const isTransfer = t.intent === 'transfer';
@@ -133,9 +169,9 @@ export const TransactionList: React.FC<TransactionListProps> = ({
 
             const headline = isTransfer
               ? transferInfo?.userNote ||
-                (transferInfo?.direction === 'in'
-                  ? 'Transfer In'
-                  : transferInfo?.direction === 'out'
+              (transferInfo?.direction === 'in'
+                ? 'Transfer In'
+                : transferInfo?.direction === 'out'
                   ? 'Transfer Out'
                   : 'Account Transfer')
               : t.notes || t.category || 'Transaction';
@@ -158,11 +194,10 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                         {headline}
                       </span>
                       <span
-                        className={`px-2 py-0.5 text-[10px] font-semibold rounded-md border ${
-                          isTransfer
+                        className={`px-2 py-0.5 text-[10px] font-semibold rounded-md border ${isTransfer
                             ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/25'
                             : 'bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10'
-                        }`}
+                          }`}
                       >
                         {t.category}
                       </span>
@@ -201,17 +236,16 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                 <div className="flex items-center gap-3 shrink-0">
                   <div className="text-right">
                     <div
-                      className={`font-mono font-bold text-sm sm:text-base ${
-                        isExpense
+                      className={`font-mono font-bold text-sm sm:text-base ${isExpense
                           ? 'text-rose-600 dark:text-rose-400'
                           : isIncome
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : isTransfer
-                          ? transferInfo?.direction === 'in'
                             ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-indigo-600 dark:text-indigo-400'
-                          : 'text-sky-600 dark:text-sky-400'
-                      }`}
+                            : isTransfer
+                              ? transferInfo?.direction === 'in'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-indigo-600 dark:text-indigo-400'
+                              : 'text-sky-600 dark:text-sky-400'
+                        }`}
                     >
                       {isExpense && '-'}
                       {isIncome && '+'}
@@ -219,18 +253,18 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                         (transferInfo?.direction === 'in'
                           ? '+'
                           : transferInfo?.direction === 'out'
-                          ? '-'
-                          : '⇄ ')}
+                            ? '-'
+                            : '⇄ ')}
                       {formatCurrency(t.amount)}
                     </div>
                     <div className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">
                       {t.intent === 'edit_balance'
                         ? 'adjustment'
                         : isTransfer && transferInfo?.direction === 'in'
-                        ? 'transfer in'
-                        : isTransfer && transferInfo?.direction === 'out'
-                        ? 'transfer out'
-                        : t.intent}
+                          ? 'transfer in'
+                          : isTransfer && transferInfo?.direction === 'out'
+                            ? 'transfer out'
+                            : t.intent}
                     </div>
                   </div>
 

@@ -3362,6 +3362,23 @@ export function App() {
               </div>
             </section>
 
+            {/* Recent Activity Preview (Last 3 Entries) */}
+            <TransactionList
+              transactions={transactions}
+              accounts={sortedAccounts}
+              isJointWorkspace={activeWorkspaceId !== null}
+              onDeleteTransaction={handleDeleteTransaction}
+              limit={3}
+              onViewAll={() => {
+                setActiveTab('profile');
+                setTimeout(() => {
+                  document
+                    .getElementById('full-recent-activity')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 60);
+              }}
+            />
+
             {/* Spending by Category & Outflow per Account */}
             <AnalyticsSection transactions={transactions} accounts={sortedAccounts} />
           </div>
@@ -3450,6 +3467,7 @@ export function App() {
             />
 
             <TransactionList
+              id="full-recent-activity"
               transactions={transactions}
               accounts={sortedAccounts}
               isJointWorkspace={activeWorkspaceId !== null}

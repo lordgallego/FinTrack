@@ -274,11 +274,10 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
                     key={mode}
                     type="button"
                     onClick={() => onChangeThemeMode(mode)}
-                    className={`px-4 py-3 rounded-2xl border text-left flex items-center justify-between transition cursor-pointer ${
-                      themeMode === mode
-                        ? 'border-accent bg-accent/10 text-slate-900 dark:text-white'
-                        : 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-slate-950/50 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
-                    }`}
+                    className={`px-4 py-3 rounded-2xl border text-left flex items-center justify-between transition cursor-pointer ${themeMode === mode
+                      ? 'border-accent bg-accent/10 text-slate-900 dark:text-white'
+                      : 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-slate-950/50 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
+                      }`}
                   >
                     <div>
                       <div className="text-xs font-bold capitalize">{mode} Mode</div>
@@ -306,11 +305,10 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
                       key={p.id}
                       type="button"
                       onClick={() => onChangeThemePalette(p.id)}
-                      className={`p-2.5 rounded-xl border text-left flex items-center gap-2.5 transition cursor-pointer ${
-                        selected
-                          ? 'border-accent bg-accent/10'
-                          : 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-slate-950/50 hover:border-slate-300 dark:hover:border-white/20'
-                      }`}
+                      className={`p-2.5 rounded-xl border text-left flex items-center gap-2.5 transition cursor-pointer ${selected
+                        ? 'border-accent bg-accent/10'
+                        : 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-slate-950/50 hover:border-slate-300 dark:hover:border-white/20'
+                        }`}
                     >
                       <span
                         className="w-4 h-4 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/20 flex items-center justify-center"
@@ -318,11 +316,10 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
                       >
                         {selected && (
                           <Check
-                            className={`w-2.5 h-2.5 ${
-                              p.id === 'slate' && themeMode === 'dark'
-                                ? 'text-slate-950'
-                                : 'text-white'
-                            }`}
+                            className={`w-2.5 h-2.5 ${p.id === 'slate' && themeMode === 'dark'
+                              ? 'text-slate-950'
+                              : 'text-white'
+                              }`}
                           />
                         )}
                       </span>
