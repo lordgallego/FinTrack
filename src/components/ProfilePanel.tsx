@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ArrowLeftRight, Camera, Check, RefreshCw, Smartphone } from 'lucide-react';
+import { ArrowLeftRight, Bell, Camera, Check, RefreshCw, Smartphone } from 'lucide-react';
 import { UserProfile } from '@/types';
 import {
   THEME_PALETTES,
@@ -28,6 +28,9 @@ interface ProfilePanelProps {
   isCheckingUpdate?: boolean;
   onChangeOtaPreference?: (pref: OtaUpdatePreference) => void;
   onCheckForUpdates?: () => void;
+  mobileNotificationsEnabled?: boolean;
+  onToggleMobileNotifications?: (enabled: boolean) => void;
+  onSendTestNotification?: () => void;
   onSaveProfile: (updates: {
     fullName: string;
     avatarBlob?: Blob | null;
@@ -55,6 +58,9 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
   isCheckingUpdate = false,
   onChangeOtaPreference,
   onCheckForUpdates,
+  mobileNotificationsEnabled = true,
+  onToggleMobileNotifications,
+  onSendTestNotification,
   onSaveProfile,
 }) => {
   const [fullName, setFullName] = useState(user.fullName);
@@ -431,6 +437,50 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
                   </div>
                 </button>
               ))}
+            </div>
+          )}
+
+          {/* Native Android Notifications Controls */}
+          {onToggleMobileNotifications && (
+            <div className="pt-4 mt-2 border-t border-slate-200/70 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <Bell className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-900 dark:text-white">
+                    Mobile Alerts &amp; Reminders
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Budget Alerts (9:00 AM &amp; 3:00 PM) · Daily Reminder (8:00 PM)
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {onSendTestNotification && mobileNotificationsEnabled && (
+                  <button
+                    type="button"
+                    onClick={onSendTestNotification}
+                    className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 transition cursor-pointer"
+                  >
+                    Send Test
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={mobileNotificationsEnabled}
+                  onClick={() => onToggleMobileNotifications(!mobileNotificationsEnabled)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    mobileNotificationsEnabled
+                      ? 'bg-accent text-accent-fg border-accent shadow-sm'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10'
+                  }`}
+                >
+                  {mobileNotificationsEnabled ? 'Enabled' : 'Paused'}
+                </button>
+              </div>
             </div>
           )}
         </div>

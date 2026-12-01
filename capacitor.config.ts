@@ -23,6 +23,10 @@ const config: CapacitorConfig = {
     StatusBar: {
       overlaysWebView: false,
     },
+    LocalNotifications: {
+      smallIcon: 'ic_stat_gastotaka',
+      iconColor: '#10b981',
+    },
   },
 };
 

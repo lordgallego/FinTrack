@@ -59,6 +59,12 @@ import {
   OtaUpdatePreference,
   setOtaUpdatePreference,
 } from './lib/otaUpdater';
+import {
+  getMobileNotificationsEnabled,
+  initializeMobileNotifications,
+  sendTestMobileNotification,
+  toggleMobileNotifications,
+} from './lib/mobileNotifications';
 import { resolveBankOption, DEFAULT_BANK_IDS, PH_BANKS } from './lib/phBanks';
 import { formatCurrency } from './lib/formatters';
 import {
@@ -352,6 +358,9 @@ export function App() {
   const [otaError, setOtaError] = useState<string | null>(null);
   const otaDismissedVersionRef = useRef<string | null>(null);
   const otaLastCheckTsRef = useRef<number>(0);
+  const [mobileNotifsEnabled, setMobileNotifsEnabled] = useState<boolean>(() =>
+    getMobileNotificationsEnabled()
+  );
 
   const runConfirmDialog = async () => {
     if (!confirmDialog) return;
@@ -500,7 +509,18 @@ export function App() {
     showToast(label);
   };
 
-  // Native Android listeners: deep-link Google OAuth callback, foreground OTA check, & back button
+  const handleToggleMobileNotifications = async (enabled: boolean) => {
+    const res = await toggleMobileNotifications(enabled);
+    setMobileNotifsEnabled(res.enabled);
+    showToast(res.message);
+  };
+
+  const handleSendTestNotification = async () => {
+    const res = await sendTestMobileNotification();
+    showToast(res.message);
+  };
+
+  // Native Android startup: read bundle version, schedule mobile-only notifications, & run initial OTA check
   useEffect(() => {
     if (!nativeAndroid) return;
 
@@ -508,9 +528,20 @@ export function App() {
       .then((ver) => setAppBundleVersion(ver))
       .catch(() => {});
 
+    initializeMobileNotifications().catch(() => {});
+
     const startupTimer = window.setTimeout(() => {
       runOtaCheck(false);
     }, 1800);
+
+    return () => {
+      window.clearTimeout(startupTimer);
+    };
+  }, [nativeAndroid, runOtaCheck]);
+
+  // Native Android listeners: deep-link Google OAuth callback, foreground OTA check, & back button
+  useEffect(() => {
+    if (!nativeAndroid) return;
 
     let urlHandle: { remove: () => Promise<void> } | null = null;
     let stateHandle: { remove: () => Promise<void> } | null = null;
@@ -584,7 +615,6 @@ export function App() {
       .catch(() => {});
 
     return () => {
-      window.clearTimeout(startupTimer);
       urlHandle?.remove().catch(() => {});
       stateHandle?.remove().catch(() => {});
       backHandle?.remove().catch(() => {});
@@ -3723,6 +3753,9 @@ export function App() {
               isCheckingUpdate={isOtaChecking}
               onChangeOtaPreference={handleChangeOtaPreference}
               onCheckForUpdates={() => runOtaCheck(true)}
+              mobileNotificationsEnabled={mobileNotifsEnabled}
+              onToggleMobileNotifications={handleToggleMobileNotifications}
+              onSendTestNotification={handleSendTestNotification}
               onSaveProfile={handleSaveProfile}
             />
 
