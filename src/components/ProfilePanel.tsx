@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ArrowLeftRight, Camera, Check } from 'lucide-react';
+import { ArrowLeftRight, Camera, Check, RefreshCw, Smartphone } from 'lucide-react';
 import { UserProfile } from '@/types';
 import {
   THEME_PALETTES,
@@ -8,6 +8,7 @@ import {
   isSafeAvatarUrl,
   processAvatarFile,
 } from '@/lib/themes';
+import { OtaUpdatePreference } from '@/lib/otaUpdater';
 import { ActionButton } from '@/components/ui/ActionButton';
 
 interface ProfilePanelProps {
@@ -21,6 +22,12 @@ interface ProfilePanelProps {
   onChangeThemePalette: (palette: ThemePalette) => void;
   onOpenTelegramModal: () => void;
   onSignOut: () => void;
+  isNativeAndroid?: boolean;
+  appBundleVersion?: string;
+  otaPreference?: OtaUpdatePreference;
+  isCheckingUpdate?: boolean;
+  onChangeOtaPreference?: (pref: OtaUpdatePreference) => void;
+  onCheckForUpdates?: () => void;
   onSaveProfile: (updates: {
     fullName: string;
     avatarBlob?: Blob | null;
@@ -42,6 +49,12 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
   onChangeThemePalette,
   onOpenTelegramModal,
   onSignOut,
+  isNativeAndroid = false,
+  appBundleVersion = '1.0.0',
+  otaPreference = 'ask',
+  isCheckingUpdate = false,
+  onChangeOtaPreference,
+  onCheckForUpdates,
   onSaveProfile,
 }) => {
   const [fullName, setFullName] = useState(user.fullName);
@@ -346,6 +359,82 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
           </div>
         </div>
       </form>
+
+      {/* Native Android App Updates Preferences (hidden on Web so Vercel site stays uncluttered) */}
+      {isNativeAndroid && (
+        <div className="pt-5 border-t border-slate-200/80 dark:border-white/10 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-accent/15 text-accent flex items-center justify-center shrink-0">
+                <Smartphone className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900 dark:text-white">
+                  App Updates (In-App OTA)
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                  Current bundle: v{appBundleVersion}
+                </div>
+              </div>
+            </div>
+
+            {onCheckForUpdates && (
+              <button
+                type="button"
+                disabled={isCheckingUpdate}
+                onClick={onCheckForUpdates}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-white/10 transition disabled:opacity-50 cursor-pointer shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
+                <span>{isCheckingUpdate ? 'Checking...' : 'Check for Updates'}</span>
+              </button>
+            )}
+          </div>
+
+          {onChangeOtaPreference && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(
+                [
+                  {
+                    id: 'ask',
+                    title: 'Ask me',
+                    desc: 'Prompt Install Now or Later',
+                  },
+                  {
+                    id: 'auto',
+                    title: 'Auto-install',
+                    desc: 'Download silently when online',
+                  },
+                  {
+                    id: 'manual',
+                    title: 'Manual only',
+                    desc: 'Never prompt on login',
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeOtaPreference(opt.id)}
+                  className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                    otaPreference === opt.id
+                      ? 'border-accent bg-accent/10 text-slate-900 dark:text-white'
+                      : 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-slate-950/50 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold">{opt.title}</span>
+                    {otaPreference === opt.id && <Check className="w-3.5 h-3.5 text-accent" />}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    {opt.desc}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 };

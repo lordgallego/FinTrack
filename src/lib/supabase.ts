@@ -1,4 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
+import { Capacitor } from '@capacitor/core';
+
+export const NATIVE_OAUTH_REDIRECT = 'com.gastotaka.app://auth-callback';
 
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
@@ -93,11 +96,33 @@ export async function signInWithEmail(params: {
   return { error: null };
 }
 
-// Trigger Google OAuth Login
+// Trigger Google OAuth Login (Web: standard redirect; Native Android: Chrome Custom Tab + PKCE deep link)
 export async function signInWithGoogle() {
   if (!isSupabaseConfigured || !supabase) {
     console.warn('Supabase is not configured yet.');
     return { error: new Error('Supabase is not configured.'), demo: true };
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    const res = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: NATIVE_OAUTH_REDIRECT,
+        skipBrowserRedirect: true,
+        queryParams: {
+          access_type: 'offline',
+          prompt: 'select_account',
+        },
+      },
+    });
+
+    if (res.error) return res;
+
+    if (res.data?.url) {
+      const { Browser } = await import('@capacitor/browser');
+      await Browser.open({ url: res.data.url, presentationStyle: 'popover' });
+    }
+    return res;
   }
 
   // Always redirect back to the current origin so production URLs never bounce to a preview domain
@@ -113,6 +138,64 @@ export async function signInWithGoogle() {
       },
     },
   });
+}
+
+// Complete native Android OAuth deep-link callback (com.gastotaka.app://auth-callback?code=...)
+export async function handleNativeOAuthCallbackUrl(
+  url: string
+): Promise<{ handled: boolean; error?: string }> {
+  if (!url || !url.startsWith('com.gastotaka.app://')) {
+    return { handled: false };
+  }
+
+  try {
+    const { Browser } = await import('@capacitor/browser');
+    await Browser.close().catch(() => {});
+  } catch {
+    // Ignore if custom tab is already closed
+  }
+
+  if (!isSupabaseConfigured || !supabase) {
+    return { handled: true, error: 'Supabase is not configured.' };
+  }
+
+  try {
+    const parsed = new URL(url);
+    const searchParams = parsed.searchParams;
+    const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+
+    const errDesc =
+      searchParams.get('error_description') ||
+      hashParams.get('error_description') ||
+      searchParams.get('error') ||
+      hashParams.get('error');
+
+    if (errDesc) {
+      return { handled: true, error: errDesc.replace(/\+/g, ' ') };
+    }
+
+    const code = searchParams.get('code');
+    if (code) {
+      const { error } = await supabase.auth.exchangeCodeForSession(code);
+      if (error) return { handled: true, error: error.message };
+      return { handled: true };
+    }
+
+    const accessToken = hashParams.get('access_token');
+    const refreshToken = hashParams.get('refresh_token');
+    if (accessToken && refreshToken) {
+      const { error } = await supabase.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken,
+      });
+      if (error) return { handled: true, error: error.message };
+      return { handled: true };
+    }
+
+    return { handled: true };
+  } catch (err: any) {
+    return { handled: true, error: err?.message || 'Unable to complete sign in.' };
+  }
 }
 
 // Sign Out

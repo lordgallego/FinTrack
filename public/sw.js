@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gastotaka-shell-v2';
+const CACHE_NAME = 'gastotaka-shell-v3';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -36,6 +36,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   // Never intercept cross-origin API/auth traffic (Supabase, Google OAuth, fonts, etc.)
   if (url.origin !== self.location.origin) return;
+  // Never intercept OTA Android bundle downloads or manifests
+  if (url.pathname.startsWith('/ota/')) return;
   // Never cache OAuth callback query parameters
   if (url.searchParams.has('code') || url.searchParams.has('error')) return;
 

@@ -27,6 +27,7 @@ import { BankLogo } from './components/BankLogo';
 import { LoginPage } from './components/LoginPage';
 import { SignUpPage } from './components/SignUpPage';
 import { FeaturesAssessmentPage } from './components/FeaturesAssessmentPage';
+import { AppUpdateModal } from './components/AppUpdateModal';
 import {
   Account,
   Transaction,
@@ -41,7 +42,23 @@ import {
   JointWorkspace,
   JointPairRequest,
 } from './types';
-import { supabase, isSupabaseConfigured, signOut, signInWithGoogle } from './lib/supabase';
+import {
+  supabase,
+  isSupabaseConfigured,
+  signOut,
+  signInWithGoogle,
+  handleNativeOAuthCallbackUrl,
+} from './lib/supabase';
+import {
+  checkForOtaUpdate,
+  downloadAndApplyOtaUpdate,
+  getCurrentBundleVersion,
+  getOtaUpdatePreference,
+  isNativeApp,
+  OtaManifest,
+  OtaUpdatePreference,
+  setOtaUpdatePreference,
+} from './lib/otaUpdater';
 import { resolveBankOption, DEFAULT_BANK_IDS, PH_BANKS } from './lib/phBanks';
 import { formatCurrency } from './lib/formatters';
 import {
@@ -321,6 +338,21 @@ export function App() {
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  // Native Android (Capacitor) self-hosted OTA update state — completely inert on web
+  const nativeAndroid = useMemo(() => isNativeApp(), []);
+  const [appBundleVersion, setAppBundleVersion] = useState<string>('1.0.0');
+  const [otaPreference, setOtaPreference] = useState<OtaUpdatePreference>(() =>
+    getOtaUpdatePreference()
+  );
+  const [otaManifest, setOtaManifest] = useState<OtaManifest | null>(null);
+  const [isOtaModalOpen, setIsOtaModalOpen] = useState(false);
+  const [isOtaChecking, setIsOtaChecking] = useState(false);
+  const [isOtaInstalling, setIsOtaInstalling] = useState(false);
+  const [otaDownloadPercent, setOtaDownloadPercent] = useState(0);
+  const [otaError, setOtaError] = useState<string | null>(null);
+  const otaDismissedVersionRef = useRef<string | null>(null);
+  const otaLastCheckTsRef = useRef<number>(0);
+
   const runConfirmDialog = async () => {
     if (!confirmDialog) return;
     setIsConfirmProcessing(true);
@@ -332,15 +364,248 @@ export function App() {
     }
   };
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
-  };
+  }, []);
 
-  // Apply light/dark class & theme palette immediately
+  // Apply light/dark class & theme palette immediately (+ Android status bar tint when native)
   useEffect(() => {
     applyThemeToDocument(themeMode, themePalette);
-  }, [themeMode, themePalette]);
+    if (nativeAndroid) {
+      import('@capacitor/status-bar')
+        .then(({ StatusBar, Style }) => {
+          StatusBar.setStyle({
+            style: themeMode === 'dark' ? Style.Dark : Style.Light,
+          }).catch(() => {});
+          StatusBar.setBackgroundColor({
+            color: themeMode === 'dark' ? '#030712' : '#f8fafc',
+          }).catch(() => {});
+        })
+        .catch(() => {});
+    }
+  }, [themeMode, themePalette, nativeAndroid]);
+
+  // Self-hosted OTA update check (strictly native Android only — zero network calls on web!)
+  const runOtaCheck = useCallback(
+    async (manualTrigger = false) => {
+      if (!nativeAndroid) return;
+
+      const now = Date.now();
+      if (!manualTrigger && now - otaLastCheckTsRef.current < 15 * 60 * 1000) {
+        return;
+      }
+
+      const pref = getOtaUpdatePreference();
+      if (!manualTrigger && pref === 'manual') {
+        return;
+      }
+
+      otaLastCheckTsRef.current = now;
+      if (manualTrigger) setIsOtaChecking(true);
+
+      try {
+        const result = await checkForOtaUpdate();
+        setAppBundleVersion(result.currentVersion);
+
+        if (!result.available || !result.manifest) {
+          if (manualTrigger) {
+            showToast(
+              result.error
+                ? result.error
+                : `You're up to date (v${result.currentVersion}).`
+            );
+          }
+          return;
+        }
+
+        const remote = result.manifest;
+
+        if (!manualTrigger && pref === 'auto') {
+          if (otaDismissedVersionRef.current === remote.version) return;
+          otaDismissedVersionRef.current = remote.version;
+          try {
+            await downloadAndApplyOtaUpdate(remote, { applyMode: 'next' });
+            showToast(
+              `Update v${remote.version} downloaded — applies on next relaunch.`
+            );
+          } catch {
+            // Silent retry on next foreground check if mobile signal dropped
+            otaDismissedVersionRef.current = null;
+          }
+          return;
+        }
+
+        if (!manualTrigger && otaDismissedVersionRef.current === remote.version) {
+          return;
+        }
+
+        setOtaManifest(remote);
+        setOtaError(null);
+        setOtaDownloadPercent(0);
+        setIsOtaModalOpen(true);
+      } finally {
+        if (manualTrigger) setIsOtaChecking(false);
+      }
+    },
+    [nativeAndroid, showToast]
+  );
+
+  const handleOtaInstallNow = async (rememberChoice: boolean) => {
+    if (!otaManifest || isOtaInstalling) return;
+    if (rememberChoice) {
+      setOtaUpdatePreference('auto');
+      setOtaPreference('auto');
+    }
+
+    setIsOtaInstalling(true);
+    setOtaError(null);
+    setOtaDownloadPercent(5);
+
+    try {
+      await downloadAndApplyOtaUpdate(otaManifest, {
+        applyMode: 'immediate',
+        onProgress: (pct) => setOtaDownloadPercent(pct),
+      });
+    } catch (err: any) {
+      setIsOtaInstalling(false);
+      setOtaError(
+        err?.message || 'Download failed. Check your connection and try again.'
+      );
+    }
+  };
+
+  const handleOtaLater = (rememberChoice: boolean) => {
+    if (isOtaInstalling) return;
+    if (otaManifest) {
+      otaDismissedVersionRef.current = otaManifest.version;
+    }
+    if (rememberChoice) {
+      setOtaUpdatePreference('manual');
+      setOtaPreference('manual');
+      showToast('Update preference saved. Check anytime in Profile → App Updates.');
+    }
+    setIsOtaModalOpen(false);
+  };
+
+  const handleChangeOtaPreference = (nextPref: OtaUpdatePreference) => {
+    setOtaUpdatePreference(nextPref);
+    setOtaPreference(nextPref);
+    const label =
+      nextPref === 'auto'
+        ? 'Auto-install enabled'
+        : nextPref === 'manual'
+        ? 'Manual updates only (no login prompts)'
+        : 'Prompt enabled (Ask me)';
+    showToast(label);
+  };
+
+  // Native Android listeners: deep-link Google OAuth callback, foreground OTA check, & back button
+  useEffect(() => {
+    if (!nativeAndroid) return;
+
+    getCurrentBundleVersion()
+      .then((ver) => setAppBundleVersion(ver))
+      .catch(() => {});
+
+    const startupTimer = window.setTimeout(() => {
+      runOtaCheck(false);
+    }, 1800);
+
+    let urlHandle: { remove: () => Promise<void> } | null = null;
+    let stateHandle: { remove: () => Promise<void> } | null = null;
+    let backHandle: { remove: () => Promise<void> } | null = null;
+
+    import('@capacitor/app')
+      .then(async ({ App: CapApp }) => {
+        urlHandle = await CapApp.addListener('appUrlOpen', async ({ url }) => {
+          const res = await handleNativeOAuthCallbackUrl(url);
+          if (res.handled && res.error) {
+            showToast(res.error);
+          }
+        });
+
+        stateHandle = await CapApp.addListener('appStateChange', ({ isActive }) => {
+          if (isActive) {
+            runOtaCheck(false);
+          }
+        });
+
+        backHandle = await CapApp.addListener('backButton', () => {
+          if (isOtaModalOpen && !isOtaInstalling) {
+            setIsOtaModalOpen(false);
+            return;
+          }
+          if (isAddModalOpen) {
+            setIsAddModalOpen(false);
+            return;
+          }
+          if (transferModalState.isOpen) {
+            setTransferModalState((prev) => ({ ...prev, isOpen: false }));
+            return;
+          }
+          if (isSalaryCalcOpen) {
+            setIsSalaryCalcOpen(false);
+            return;
+          }
+          if (isAddAccountOpen) {
+            setIsAddAccountOpen(false);
+            return;
+          }
+          if (editingAccount) {
+            setEditingAccount(null);
+            return;
+          }
+          if (isRecurringModalOpen) {
+            setIsRecurringModalOpen(false);
+            setEditingRecurring(null);
+            return;
+          }
+          if (isDueModalOpen) {
+            setIsDueModalOpen(false);
+            return;
+          }
+          if (isTelegramModalOpen) {
+            setIsTelegramModalOpen(false);
+            return;
+          }
+          if (confirmDialog) {
+            setConfirmDialog(null);
+            return;
+          }
+          if (activeTab !== 'overview') {
+            setActiveTab('overview');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            return;
+          }
+          CapApp.minimizeApp().catch(() => {});
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      window.clearTimeout(startupTimer);
+      urlHandle?.remove().catch(() => {});
+      stateHandle?.remove().catch(() => {});
+      backHandle?.remove().catch(() => {});
+    };
+  }, [
+    nativeAndroid,
+    runOtaCheck,
+    showToast,
+    isOtaModalOpen,
+    isOtaInstalling,
+    isAddModalOpen,
+    transferModalState.isOpen,
+    isSalaryCalcOpen,
+    isAddAccountOpen,
+    editingAccount,
+    isRecurringModalOpen,
+    isDueModalOpen,
+    isTelegramModalOpen,
+    confirmDialog,
+    activeTab,
+  ]);
 
   // Keep direct-URL /features route in sync with browser history navigation
   useEffect(() => {
@@ -2918,22 +3183,35 @@ export function App() {
   }
 
   if (!user) {
-    if (authView === 'signup') {
-      return (
-        <SignUpPage
-          themeMode={themeMode}
-          onToggleThemeMode={handleToggleThemeMode}
-          onSwitchToLogin={() => setAuthView('login')}
-        />
-      );
-    }
     return (
-      <LoginPage
-        themeMode={themeMode}
-        onToggleThemeMode={handleToggleThemeMode}
-        onLogin={signInWithGoogle}
-        onSwitchToSignUp={() => setAuthView('signup')}
-      />
+      <>
+        {authView === 'signup' ? (
+          <SignUpPage
+            themeMode={themeMode}
+            onToggleThemeMode={handleToggleThemeMode}
+            onSwitchToLogin={() => setAuthView('login')}
+          />
+        ) : (
+          <LoginPage
+            themeMode={themeMode}
+            onToggleThemeMode={handleToggleThemeMode}
+            onLogin={signInWithGoogle}
+            onSwitchToSignUp={() => setAuthView('signup')}
+          />
+        )}
+        {nativeAndroid && (
+          <AppUpdateModal
+            isOpen={isOtaModalOpen}
+            currentVersion={appBundleVersion}
+            manifest={otaManifest}
+            isInstalling={isOtaInstalling}
+            downloadPercent={otaDownloadPercent}
+            errorMessage={otaError}
+            onInstallNow={handleOtaInstallNow}
+            onLater={handleOtaLater}
+          />
+        )}
+      </>
     );
   }
 
@@ -3439,6 +3717,12 @@ export function App() {
               onChangeThemePalette={(p) => setThemePalette(p)}
               onOpenTelegramModal={() => setIsTelegramModalOpen(true)}
               onSignOut={handleSignOut}
+              isNativeAndroid={nativeAndroid}
+              appBundleVersion={appBundleVersion}
+              otaPreference={otaPreference}
+              isCheckingUpdate={isOtaChecking}
+              onChangeOtaPreference={handleChangeOtaPreference}
+              onCheckForUpdates={() => runOtaCheck(true)}
               onSaveProfile={handleSaveProfile}
             />
 
@@ -3577,6 +3861,19 @@ export function App() {
         user={user}
         onUpdateTelegramId={handleUpdateTelegramId}
       />
+
+      {nativeAndroid && (
+        <AppUpdateModal
+          isOpen={isOtaModalOpen}
+          currentVersion={appBundleVersion}
+          manifest={otaManifest}
+          isInstalling={isOtaInstalling}
+          downloadPercent={otaDownloadPercent}
+          errorMessage={otaError}
+          onInstallNow={handleOtaInstallNow}
+          onLater={handleOtaLater}
+        />
+      )}
     </div>
   );
 }
