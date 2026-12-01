@@ -147,13 +147,17 @@ export async function checkForOtaUpdate(): Promise<OtaCheckResult> {
     const data = (await res.json()) as Partial<OtaManifest>;
     const remoteVersion = typeof data?.version === 'string' ? data.version.trim() : '';
     const bundleUrl = typeof data?.url === 'string' ? data.url.trim() : '';
+    const bundleSha256 =
+      typeof data?.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(data.sha256.trim())
+        ? data.sha256.trim().toLowerCase()
+        : '';
 
-    if (!remoteVersion || !/^https:\/\/.+\.zip(\?.*)?$/i.test(bundleUrl)) {
+    if (!remoteVersion || !/^https:\/\/.+\.zip(\?.*)?$/i.test(bundleUrl) || !bundleSha256) {
       return {
         available: false,
         currentVersion,
         manifest: null,
-        error: 'Update manifest is invalid.',
+        error: 'Update manifest is incomplete or invalid.',
       };
     }
 
@@ -167,7 +171,7 @@ export async function checkForOtaUpdate(): Promise<OtaCheckResult> {
         typeof data.apkUrl === 'string' && /^https:\/\//i.test(data.apkUrl)
           ? data.apkUrl.trim()
           : DEFAULT_APK_URL,
-      sha256: data.sha256,
+      sha256: bundleSha256,
       sizeKB: typeof data.sizeKB === 'number' ? data.sizeKB : undefined,
       notes: typeof data.notes === 'string' ? data.notes : undefined,
     };
@@ -227,10 +231,15 @@ export async function downloadAndApplyOtaUpdate(
       options.onProgress?.(pct);
     });
 
+    if (!manifest.sha256) {
+      throw new Error('Update package checksum is missing. Please try again later.');
+    }
+
     options.onProgress?.(5);
     const bundle = await CapacitorUpdater.download({
       url: manifest.url,
       version: manifest.version,
+      checksum: manifest.sha256,
     });
 
     options.onProgress?.(100);

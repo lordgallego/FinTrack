@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { zipSync } from 'fflate';
 
@@ -33,6 +34,32 @@ function collectFiles(dir, relPrefix = '') {
   return files;
 }
 
+function resolveGitShortSha() {
+  const envSha = (
+    process.env.VERCEL_GIT_COMMIT_SHA ||
+    process.env.GITHUB_SHA ||
+    process.env.COMMIT_REF ||
+    ''
+  ).trim();
+  if (/^[0-9a-f]{7,40}$/i.test(envSha)) {
+    return envSha.slice(0, 7).toLowerCase();
+  }
+  try {
+    const out = execSync('git rev-parse --short=7 HEAD', {
+      cwd: ROOT_DIR,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .toString('utf8')
+      .trim();
+    if (/^[0-9a-f]{7,12}$/i.test(out)) {
+      return out.slice(0, 7).toLowerCase();
+    }
+  } catch {
+    // Fallback to deterministic content hash if git metadata is unavailable
+  }
+  return '';
+}
+
 function main() {
   if (!fs.existsSync(DIST_DIR)) {
     console.error('[OTA] dist/ directory not found. Run vite build first.');
@@ -43,26 +70,28 @@ function main() {
   const baseVersion = String(pkg.version || '1.0.0').trim();
   const indexHtmlPath = path.join(DIST_DIR, 'index.html');
 
-  // 1. Collect all web assets and compute a deterministic content hash (identical across Vercel & CI!)
-  const filesBeforeTag = collectFiles(DIST_DIR);
-  const contentHasher = crypto.createHash('sha256');
-  for (const file of filesBeforeTag) {
-    contentHasher.update(file.relPath);
-    contentHasher.update('\0');
-    // Strip any previously injected bundle-version meta before hashing so re-runs stay deterministic
-    let buf = fs.readFileSync(file.fullPath);
-    if (file.relPath === 'index.html') {
-      const stripped = buf
-        .toString('utf8')
-        .replace(/\s*<meta name="gastotaka-bundle-version" content="[^"]*"\s*\/?>/g, '');
-      buf = Buffer.from(stripped, 'utf8');
+  // 1. Prefer Git commit short SHA so Vercel deploys & GitHub Actions APK builds share the exact same version ID
+  let versionSuffix = resolveGitShortSha();
+  if (!versionSuffix) {
+    const filesBeforeTag = collectFiles(DIST_DIR);
+    const contentHasher = crypto.createHash('sha256');
+    for (const file of filesBeforeTag) {
+      contentHasher.update(file.relPath);
+      contentHasher.update('\0');
+      let buf = fs.readFileSync(file.fullPath);
+      if (file.relPath === 'index.html') {
+        const stripped = buf
+          .toString('utf8')
+          .replace(/\s*<meta name="gastotaka-bundle-version" content="[^"]*"\s*\/?>/g, '');
+        buf = Buffer.from(stripped, 'utf8');
+      }
+      contentHasher.update(buf);
+      contentHasher.update('\0');
     }
-    contentHasher.update(buf);
-    contentHasher.update('\0');
+    versionSuffix = contentHasher.digest('hex').slice(0, 7);
   }
 
-  const shortHash = contentHasher.digest('hex').slice(0, 8);
-  const bundleVersion = `${baseVersion}-${shortHash}`;
+  const bundleVersion = `${baseVersion}+${versionSuffix}`;
 
   // 2. Embed the bundle version into dist/index.html so both APK and OTA updates know their exact version
   if (fs.existsSync(indexHtmlPath)) {
