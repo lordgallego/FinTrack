@@ -8,6 +8,7 @@ export interface OtaManifest {
   minNativeVersion?: string;
   publishedAt?: string;
   url: string;
+  apkUrl?: string;
   sha256?: string;
   sizeKB?: number;
   notes?: string;
@@ -15,13 +16,30 @@ export interface OtaManifest {
 
 export interface OtaCheckResult {
   available: boolean;
+  requiresNativeApk?: boolean;
   currentVersion: string;
   manifest: OtaManifest | null;
   error?: string;
 }
 
 const PREF_STORAGE_KEY = 'gastotaka_ota_update_pref';
-const DEFAULT_OTA_BASE_URL = 'https://gustotaka.vercel.app';
+const DEFAULT_OTA_BASE_URL = 'https://gastotaka.vercel.app';
+const DEFAULT_APK_URL =
+  'https://github.com/lordgallego/FinTrack/releases/download/android-latest/GastoTaka.apk';
+
+function parseSemverParts(v: string): [number, number, number] {
+  const clean = (v || '').split('-')[0].trim();
+  const [maj = 0, min = 0, pat = 0] = clean.split('.').map((n) => parseInt(n, 10) || 0);
+  return [maj, min, pat];
+}
+
+function isVersionOlder(current: string, minimum: string): boolean {
+  const [cMaj, cMin, cPat] = parseSemverParts(current);
+  const [mMaj, mMin, mPat] = parseSemverParts(minimum);
+  if (cMaj !== mMaj) return cMaj < mMaj;
+  if (cMin !== mMin) return cMin < mMin;
+  return cPat < mPat;
+}
 
 export function isNativeApp(): boolean {
   try {
@@ -145,13 +163,32 @@ export async function checkForOtaUpdate(): Promise<OtaCheckResult> {
       minNativeVersion: data.minNativeVersion,
       publishedAt: data.publishedAt,
       url: bundleUrl,
+      apkUrl:
+        typeof data.apkUrl === 'string' && /^https:\/\//i.test(data.apkUrl)
+          ? data.apkUrl.trim()
+          : DEFAULT_APK_URL,
       sha256: data.sha256,
       sizeKB: typeof data.sizeKB === 'number' ? data.sizeKB : undefined,
       notes: typeof data.notes === 'string' ? data.notes : undefined,
     };
 
+    // Check if the update requires a newer native Android APK (e.g., new native plugins/permissions)
+    let requiresNativeApk = false;
+    if (manifest.minNativeVersion) {
+      try {
+        const { App } = await import('@capacitor/app');
+        const info = await App.getInfo();
+        if (info?.version && isVersionOlder(info.version, manifest.minNativeVersion)) {
+          requiresNativeApk = true;
+        }
+      } catch {
+        // Ignore if native app info is unavailable
+      }
+    }
+
     return {
-      available: remoteVersion !== currentVersion,
+      available: requiresNativeApk || remoteVersion !== currentVersion,
+      requiresNativeApk,
       currentVersion,
       manifest,
     };

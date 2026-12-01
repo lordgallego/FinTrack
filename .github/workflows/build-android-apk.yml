@@ -58,8 +58,8 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-          VITE_SITE_URL: ${{ secrets.VITE_SITE_URL || 'https://gustotaka.vercel.app' }}
-          VITE_OTA_BASE_URL: ${{ secrets.VITE_OTA_BASE_URL || secrets.VITE_SITE_URL || 'https://gustotaka.vercel.app' }}
+          VITE_SITE_URL: ${{ secrets.VITE_SITE_URL || 'https://gastotaka.vercel.app' }}
+          VITE_OTA_BASE_URL: ${{ secrets.VITE_OTA_BASE_URL || secrets.VITE_SITE_URL || 'https://gastotaka.vercel.app' }}
           VITE_TELEGRAM_BOT_USERNAME: ${{ secrets.VITE_TELEGRAM_BOT_USERNAME }}
         run: npm run build
 

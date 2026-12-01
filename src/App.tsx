@@ -351,6 +351,7 @@ export function App() {
     getOtaUpdatePreference()
   );
   const [otaManifest, setOtaManifest] = useState<OtaManifest | null>(null);
+  const [otaRequiresNativeApk, setOtaRequiresNativeApk] = useState(false);
   const [isOtaModalOpen, setIsOtaModalOpen] = useState(false);
   const [isOtaChecking, setIsOtaChecking] = useState(false);
   const [isOtaInstalling, setIsOtaInstalling] = useState(false);
@@ -430,7 +431,7 @@ export function App() {
 
         const remote = result.manifest;
 
-        if (!manualTrigger && pref === 'auto') {
+        if (!manualTrigger && pref === 'auto' && !result.requiresNativeApk) {
           if (otaDismissedVersionRef.current === remote.version) return;
           otaDismissedVersionRef.current = remote.version;
           try {
@@ -450,6 +451,7 @@ export function App() {
         }
 
         setOtaManifest(remote);
+        setOtaRequiresNativeApk(Boolean(result.requiresNativeApk));
         setOtaError(null);
         setOtaDownloadPercent(0);
         setIsOtaModalOpen(true);
@@ -462,9 +464,23 @@ export function App() {
 
   const handleOtaInstallNow = async (rememberChoice: boolean) => {
     if (!otaManifest || isOtaInstalling) return;
-    if (rememberChoice) {
+    if (rememberChoice && !otaRequiresNativeApk) {
       setOtaUpdatePreference('auto');
       setOtaPreference('auto');
+    }
+
+    if (otaRequiresNativeApk) {
+      const targetApkUrl =
+        otaManifest.apkUrl ||
+        'https://github.com/lordgallego/FinTrack/releases/download/android-latest/GastoTaka.apk';
+      try {
+        const { Browser } = await import('@capacitor/browser');
+        await Browser.open({ url: targetApkUrl });
+      } catch {
+        window.open(targetApkUrl, '_blank', 'noopener,noreferrer');
+      }
+      setIsOtaModalOpen(false);
+      return;
     }
 
     setIsOtaInstalling(true);
@@ -3234,6 +3250,7 @@ export function App() {
             isOpen={isOtaModalOpen}
             currentVersion={appBundleVersion}
             manifest={otaManifest}
+            requiresNativeApk={otaRequiresNativeApk}
             isInstalling={isOtaInstalling}
             downloadPercent={otaDownloadPercent}
             errorMessage={otaError}
@@ -3900,6 +3917,7 @@ export function App() {
           isOpen={isOtaModalOpen}
           currentVersion={appBundleVersion}
           manifest={otaManifest}
+          requiresNativeApk={otaRequiresNativeApk}
           isInstalling={isOtaInstalling}
           downloadPercent={otaDownloadPercent}
           errorMessage={otaError}

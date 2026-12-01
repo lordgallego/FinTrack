@@ -6,6 +6,7 @@ interface AppUpdateModalProps {
   isOpen: boolean;
   currentVersion: string;
   manifest: OtaManifest | null;
+  requiresNativeApk?: boolean;
   isInstalling: boolean;
   downloadPercent: number;
   errorMessage: string | null;
@@ -17,6 +18,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
   isOpen,
   currentVersion,
   manifest,
+  requiresNativeApk = false,
   isInstalling,
   downloadPercent,
   errorMessage,
@@ -65,10 +67,12 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
               id="ota-update-title"
               className="text-base font-extrabold text-slate-900 dark:text-white tracking-tight"
             >
-              New update available
+              {requiresNativeApk ? 'Android APK update available' : 'New update available'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Install now or later?
+              {requiresNativeApk
+                ? 'Includes new Android features — download updated APK?'
+                : 'Install now or later?'}
             </p>
           </div>
         </div>
@@ -80,7 +84,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
               {currentVersion} → {manifest.version}
             </span>
           </div>
-          {manifest.sizeKB && (
+          {!requiresNativeApk && manifest.sizeKB && (
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-500 dark:text-slate-400 font-medium">Download size</span>
               <span className="font-mono font-semibold text-accent">
@@ -88,11 +92,16 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
               </span>
             </div>
           )}
-          {manifest.notes && (
+          {requiresNativeApk ? (
+            <p className="pt-1.5 mt-1 border-t border-slate-200/70 dark:border-white/10 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              This release adds native Android capabilities (such as notifications). Tap Download
+              APK to install it right over your current app without losing your data.
+            </p>
+          ) : manifest.notes ? (
             <p className="pt-1.5 mt-1 border-t border-slate-200/70 dark:border-white/10 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
               {manifest.notes}
             </p>
-          )}
+          ) : null}
         </div>
 
         {isInstalling && (
@@ -165,7 +174,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
             ) : (
               <>
                 <Download className="w-4 h-4" />
-                <span>Install Now</span>
+                <span>{requiresNativeApk ? 'Download APK' : 'Install Now'}</span>
               </>
             )}
           </button>

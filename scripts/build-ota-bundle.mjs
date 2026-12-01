@@ -97,7 +97,7 @@ function main() {
   const rawBaseUrl = (
     process.env.VITE_OTA_BASE_URL ||
     process.env.VITE_SITE_URL ||
-    'https://gustotaka.vercel.app'
+    'https://gastotaka.vercel.app'
   )
     .trim()
     .replace(/\/+$/, '');
@@ -105,9 +105,10 @@ function main() {
   const manifest = {
     version: bundleVersion,
     nativeVersion: baseVersion,
-    minNativeVersion: '1.0.0',
+    minNativeVersion: '1.1.0',
     publishedAt: new Date().toISOString(),
     url: `${rawBaseUrl}/ota/bundle.zip`,
+    apkUrl: 'https://github.com/lordgallego/FinTrack/releases/download/android-latest/GastoTaka.apk',
     sha256: zipSha256,
     sizeKB,
     notes: 'Latest GastoTaka features, fixes, and performance improvements.',
