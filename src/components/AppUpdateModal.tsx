@@ -11,6 +11,7 @@ interface AppUpdateModalProps {
   downloadPercent: number;
   errorMessage: string | null;
   onInstallNow: (rememberChoice: boolean) => void;
+  onDownloadApkFallback?: () => void;
   onLater: (rememberChoice: boolean) => void;
 }
 
@@ -23,6 +24,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
   downloadPercent,
   errorMessage,
   onInstallNow,
+  onDownloadApkFallback,
   onLater,
 }) => {
   const [rememberChoice, setRememberChoice] = useState(false);
@@ -126,9 +128,18 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
         {errorMessage && (
           <div
             role="alert"
-            className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-200"
+            className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-200 space-y-2"
           >
-            {errorMessage}
+            <p className="break-words leading-relaxed">{errorMessage}</p>
+            {!requiresNativeApk && onDownloadApkFallback && (
+              <button
+                type="button"
+                onClick={onDownloadApkFallback}
+                className="font-bold underline text-rose-800 dark:text-rose-100 hover:opacity-80 cursor-pointer"
+              >
+                Download latest APK directly instead →
+              </button>
+            )}
           </div>
         )}
 

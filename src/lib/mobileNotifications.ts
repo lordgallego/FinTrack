@@ -1,16 +1,18 @@
 import { isNativeApp } from './otaUpdater';
 
 const CHANNEL_ID = 'gastotaka-reminders';
-const ENABLED_STORAGE_KEY = 'gastotaka_mobile_notifs_enabled';
 const ONBOARDING_SENT_KEY = 'gastotaka_mobile_notif_onboarding_v1';
+const SPEND_ALERT_PREFIX = 'gastotaka_spend_alert_5k_';
+
+export const DAILY_SPEND_ALERT_THRESHOLD = 5000;
 
 export const NOTIFICATION_IDS = {
   ONBOARDING: 1001,
-  BUDGET_ALERT_AM: 2001, // 9:00 AM daily
-  BUDGET_ALERT_PM: 2002, // 3:00 PM daily
-  DAILY_REMINDER: 3001, // 8:00 PM daily
-  TEST: 9001,
+  DAILY_NOON_REMINDER: 3012, // 12:00 PM (Noon) daily
+  BUDGET_THRESHOLD_BASE: 4000, // Dynamic IDs 4001..4999 per account
 } as const;
+
+const LEGACY_NOTIFICATION_IDS = [2001, 2002, 3001, 9001, 9002, 9003];
 
 export const NOTIFICATION_COPY = {
   onboarding: {
@@ -27,21 +29,28 @@ export const NOTIFICATION_COPY = {
   },
 } as const;
 
-export function getMobileNotificationsEnabled(): boolean {
-  try {
-    const val = localStorage.getItem(ENABLED_STORAGE_KEY);
-    if (val === 'false') return false;
-  } catch {
-    // Ignore storage errors
+function hashAccountToNotifId(accountName: string): number {
+  let hash = 0;
+  const clean = accountName.trim().toLowerCase();
+  for (let i = 0; i < clean.length; i++) {
+    hash = (hash * 31 + clean.charCodeAt(i)) % 999;
   }
-  return true;
+  return NOTIFICATION_IDS.BUDGET_THRESHOLD_BASE + 1 + hash;
 }
 
-function saveMobileNotificationsEnabled(enabled: boolean): void {
+function pruneOldSpendAlertKeys(todayKey: string): void {
   try {
-    localStorage.setItem(ENABLED_STORAGE_KEY, enabled ? 'true' : 'false');
+    const keepPrefix = `${SPEND_ALERT_PREFIX}${todayKey}_`;
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(SPEND_ALERT_PREFIX) && !k.startsWith(keepPrefix)) {
+        toRemove.push(k);
+      }
+    }
+    toRemove.forEach((k) => localStorage.removeItem(k));
   } catch {
-    // Ignore storage errors
+    // Ignore storage cleanup errors
   }
 }
 
@@ -51,7 +60,7 @@ async function ensureChannel(): Promise<void> {
     await LocalNotifications.createChannel({
       id: CHANNEL_ID,
       name: 'GastoTaka Alerts & Reminders',
-      description: 'Onboarding welcome, budget alerts (9 AM & 3 PM), and daily spending reminders',
+      description: 'Onboarding welcome, 12 noon daily reminder, and >₱5,000 daily spend alerts',
       importance: 4, // HIGH: sound + heads-up banner
       visibility: 1, // PUBLIC
       vibration: true,
@@ -61,91 +70,75 @@ async function ensureChannel(): Promise<void> {
   }
 }
 
-async function ensureNotificationPermission(): Promise<boolean> {
+async function ensureNotificationPermission(requestIfPrompt: boolean): Promise<boolean> {
   const { LocalNotifications } = await import('@capacitor/local-notifications');
   const current = await LocalNotifications.checkPermissions();
   if (current.display === 'granted') return true;
-  if (current.display === 'denied') return false;
+  if (!requestIfPrompt || current.display === 'denied') return false;
 
   const requested = await LocalNotifications.requestPermissions();
   return requested.display === 'granted';
 }
 
-async function scheduleRecurringAlerts(): Promise<void> {
-  const { LocalNotifications } = await import('@capacitor/local-notifications');
-
-  // Clear existing recurring IDs first so schedules never duplicate across launches
-  await LocalNotifications.cancel({
-    notifications: [
-      { id: NOTIFICATION_IDS.BUDGET_ALERT_AM },
-      { id: NOTIFICATION_IDS.BUDGET_ALERT_PM },
-      { id: NOTIFICATION_IDS.DAILY_REMINDER },
-    ],
-  }).catch(() => {});
-
-  await LocalNotifications.schedule({
-    notifications: [
-      {
-        id: NOTIFICATION_IDS.BUDGET_ALERT_AM,
-        title: NOTIFICATION_COPY.budgetAlert.title,
-        body: NOTIFICATION_COPY.budgetAlert.body,
-        channelId: CHANNEL_ID,
-        smallIcon: 'ic_stat_gastotaka',
-        iconColor: '#10b981',
-        schedule: {
-          on: { hour: 9, minute: 0 },
-          repeats: true,
-          allowWhileIdle: true,
-        },
-      },
-      {
-        id: NOTIFICATION_IDS.BUDGET_ALERT_PM,
-        title: NOTIFICATION_COPY.budgetAlert.title,
-        body: NOTIFICATION_COPY.budgetAlert.body,
-        channelId: CHANNEL_ID,
-        smallIcon: 'ic_stat_gastotaka',
-        iconColor: '#10b981',
-        schedule: {
-          on: { hour: 15, minute: 0 },
-          repeats: true,
-          allowWhileIdle: true,
-        },
-      },
-      {
-        id: NOTIFICATION_IDS.DAILY_REMINDER,
-        title: NOTIFICATION_COPY.dailyReminder.title,
-        body: NOTIFICATION_COPY.dailyReminder.body,
-        channelId: CHANNEL_ID,
-        smallIcon: 'ic_stat_gastotaka',
-        iconColor: '#10b981',
-        schedule: {
-          on: { hour: 20, minute: 0 },
-          repeats: true,
-          allowWhileIdle: true,
-        },
-      },
-    ],
-  });
-}
-
 /**
  * Initializes mobile-only native Android notifications (100% no-op on web):
- * - Requests Android 13+ notification permission if needed
+ * - Wipes all previously scheduled pending notifications (including old 9 AM, 3 PM, 8 PM, & test IDs)
+ * - Schedules ONLY the single Daily Reminder once per day at 12:00 PM (Noon)
  * - Sends the one-time Onboarding notification on first native launch
- * - Schedules Budget Alerts (9:00 AM & 3:00 PM) and Daily Reminder (8:00 PM)
+ *
+ * Budget Alert ("Hoy tama na ka gasto! Nepo baby yarn?") is NOT scheduled on a timer;
+ * it fires dynamically via checkAndTriggerDailySpendAlert() only when an account exceeds ₱5,000 spent today.
  */
 export async function initializeMobileNotifications(): Promise<void> {
   if (!isNativeApp()) return;
-  if (!getMobileNotificationsEnabled()) return;
 
   try {
-    const granted = await ensureNotificationPermission();
+    const granted = await ensureNotificationPermission(true);
     if (!granted) return;
 
     await ensureChannel();
-    await scheduleRecurringAlerts();
+    const { LocalNotifications } = await import('@capacitor/local-notifications');
 
-    // One-time onboarding notification shortly after first native launch
+    // 1. Delete ALL currently scheduled notifications first so old 9 AM / 3 PM / 8 PM schedules are gone
+    try {
+      const pending = await LocalNotifications.getPending();
+      const idsToCancel = new Set<number>(LEGACY_NOTIFICATION_IDS);
+      for (const n of pending?.notifications || []) {
+        if (typeof n?.id === 'number') {
+          idsToCancel.add(n.id);
+        }
+      }
+      if (idsToCancel.size > 0) {
+        await LocalNotifications.cancel({
+          notifications: Array.from(idsToCancel).map((id) => ({ id })),
+        }).catch(() => {});
+      }
+    } catch {
+      await LocalNotifications.cancel({
+        notifications: LEGACY_NOTIFICATION_IDS.map((id) => ({ id })),
+      }).catch(() => {});
+    }
+
+    // 2. Schedule ONLY the single daily reminder at 12:00 noon
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: NOTIFICATION_IDS.DAILY_NOON_REMINDER,
+          title: NOTIFICATION_COPY.dailyReminder.title,
+          body: NOTIFICATION_COPY.dailyReminder.body,
+          channelId: CHANNEL_ID,
+          smallIcon: 'ic_stat_gastotaka',
+          iconColor: '#10b981',
+          schedule: {
+            on: { hour: 12, minute: 0 },
+            repeats: true,
+            allowWhileIdle: true,
+          },
+        },
+      ],
+    });
+
+    // 3. One-time onboarding notification shortly after first native launch
     let onboardingSent = false;
     try {
       onboardingSent = localStorage.getItem(ONBOARDING_SENT_KEY) === '1';
@@ -154,7 +147,6 @@ export async function initializeMobileNotifications(): Promise<void> {
     }
 
     if (!onboardingSent) {
-      const { LocalNotifications } = await import('@capacitor/local-notifications');
       await LocalNotifications.schedule({
         notifications: [
           {
@@ -183,89 +175,72 @@ export async function initializeMobileNotifications(): Promise<void> {
   }
 }
 
-export async function toggleMobileNotifications(
-  enabled: boolean
-): Promise<{ enabled: boolean; message: string }> {
-  if (!isNativeApp()) {
-    return { enabled: false, message: 'Notifications are available on the Android app only.' };
+/**
+ * Triggers the Budget Alert notification ("Hoy tama na ka gasto! Nepo baby yarn?")
+ * ONLY when an account logs strictly more than ₱5,000 spent for the current day
+ * (including expenses logged manually, via receipt scanner, or paid recurring bills).
+ * Deduplicated to fire at most once per account per workspace per calendar day.
+ */
+export async function checkAndTriggerDailySpendAlert(params: {
+  accountName: string;
+  todayTotalSpent: number;
+  workspaceKey: string;
+  dateKey: string;
+}): Promise<void> {
+  if (!isNativeApp()) return;
+  if (
+    !Number.isFinite(params.todayTotalSpent) ||
+    params.todayTotalSpent <= DAILY_SPEND_ALERT_THRESHOLD
+  ) {
+    return;
   }
 
-  saveMobileNotificationsEnabled(enabled);
+  const accountSlug = params.accountName.trim().toLowerCase();
+  const dedupeKey = `${SPEND_ALERT_PREFIX}${params.dateKey}_${params.workspaceKey}_${accountSlug}`;
 
   try {
-    const { LocalNotifications } = await import('@capacitor/local-notifications');
-
-    if (!enabled) {
-      await LocalNotifications.cancel({
-        notifications: [
-          { id: NOTIFICATION_IDS.BUDGET_ALERT_AM },
-          { id: NOTIFICATION_IDS.BUDGET_ALERT_PM },
-          { id: NOTIFICATION_IDS.DAILY_REMINDER },
-        ],
-      }).catch(() => {});
-      return { enabled: false, message: 'Mobile alerts paused.' };
+    if (localStorage.getItem(dedupeKey) === '1') {
+      return;
     }
-
-    const granted = await ensureNotificationPermission();
-    if (!granted) {
-      saveMobileNotificationsEnabled(false);
-      return {
-        enabled: false,
-        message: 'Enable notifications for GastoTaka in Android Settings first.',
-      };
-    }
-
-    await ensureChannel();
-    await scheduleRecurringAlerts();
-    return {
-      enabled: true,
-      message: 'Mobile alerts active (9 AM, 3 PM & 8 PM daily).',
-    };
+    pruneOldSpendAlertKeys(params.dateKey);
   } catch {
-    return {
-      enabled: false,
-      message: 'Could not update notification schedule right now.',
-    };
-  }
-}
-
-export async function sendTestMobileNotification(): Promise<{
-  ok: boolean;
-  message: string;
-}> {
-  if (!isNativeApp()) {
-    return { ok: false, message: 'Test notifications work on the Android app only.' };
+    // Proceed even if storage check fails
   }
 
   try {
-    const granted = await ensureNotificationPermission();
-    if (!granted) {
-      return {
-        ok: false,
-        message: 'Notification permission denied. Enable it in Android Settings.',
-      };
-    }
+    const granted = await ensureNotificationPermission(false);
+    if (!granted) return;
 
     await ensureChannel();
     const { LocalNotifications } = await import('@capacitor/local-notifications');
+    const cleanAccount = params.accountName.trim();
+    const notifId = hashAccountToNotifId(`${params.workspaceKey}:${cleanAccount}`);
+
     await LocalNotifications.schedule({
       notifications: [
         {
-          id: NOTIFICATION_IDS.TEST,
-          title: NOTIFICATION_COPY.budgetAlert.title,
+          id: notifId,
+          title: cleanAccount
+            ? `${NOTIFICATION_COPY.budgetAlert.title} · ${cleanAccount}`
+            : NOTIFICATION_COPY.budgetAlert.title,
           body: NOTIFICATION_COPY.budgetAlert.body,
           channelId: CHANNEL_ID,
           smallIcon: 'ic_stat_gastotaka',
           iconColor: '#10b981',
           schedule: {
-            at: new Date(Date.now() + 2000),
+            at: new Date(Date.now() + 1200),
             allowWhileIdle: true,
           },
         },
       ],
     });
-    return { ok: true, message: 'Test notification will appear in 2 seconds!' };
+
+    try {
+      localStorage.setItem(dedupeKey, '1');
+    } catch {
+      // Ignore storage errors
+    }
   } catch {
-    return { ok: false, message: 'Unable to send test notification.' };
+    // Non-fatal
   }
 }

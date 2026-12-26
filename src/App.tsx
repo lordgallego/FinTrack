@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import { Navbar } from './components/Navbar';
 import { TotalNetWorth } from './components/TotalNetWorth';
 import { AccountCard } from './components/AccountCard';
@@ -60,10 +61,8 @@ import {
   setOtaUpdatePreference,
 } from './lib/otaUpdater';
 import {
-  getMobileNotificationsEnabled,
   initializeMobileNotifications,
-  sendTestMobileNotification,
-  toggleMobileNotifications,
+  checkAndTriggerDailySpendAlert,
 } from './lib/mobileNotifications';
 import { resolveBankOption, DEFAULT_BANK_IDS, PH_BANKS } from './lib/phBanks';
 import { formatCurrency } from './lib/formatters';
@@ -271,6 +270,29 @@ function mapDbRecurring(r: any): RecurringItem {
   };
 }
 
+const TAB_ORDER: AppTabId[] = ['overview', 'schedules', 'profile'];
+
+const TAB_PANEL_VARIANTS = {
+  enter: (direction: number) => ({
+    opacity: 0,
+    x: direction * 24,
+    scale: 0.99,
+  }),
+  center: {
+    opacity: 1,
+    x: 0,
+    scale: 1,
+  },
+  exit: (direction: number) => ({
+    opacity: 0,
+    x: direction * -20,
+    scale: 0.99,
+  }),
+};
+
+const DEFAULT_APK_FALLBACK_URL =
+  'https://github.com/lordgallego/FinTrack/releases/download/android-latest/GastoTaka.apk';
+
 function isFeaturesPathname(): boolean {
   if (typeof window === 'undefined') return false;
   return window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/features';
@@ -293,6 +315,23 @@ export function App() {
 
   // Navigation tab state
   const [activeTab, setActiveTab] = useState<AppTabId>('overview');
+  const [tabDirection, setTabDirection] = useState<1 | -1>(1);
+
+  const handleTabChange = useCallback(
+    (nextTab: AppTabId, options?: { scrollToTop?: boolean }) => {
+      setActiveTab((prevTab) => {
+        if (prevTab === nextTab) return prevTab;
+        const prevIdx = TAB_ORDER.indexOf(prevTab);
+        const nextIdx = TAB_ORDER.indexOf(nextTab);
+        setTabDirection(nextIdx >= prevIdx ? 1 : -1);
+        return nextTab;
+      });
+      if (options?.scrollToTop !== false) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    []
+  );
 
   // Modal states
   const [isSalaryCalcOpen, setIsSalaryCalcOpen] = useState(false);
@@ -359,9 +398,6 @@ export function App() {
   const [otaError, setOtaError] = useState<string | null>(null);
   const otaDismissedVersionRef = useRef<string | null>(null);
   const otaLastCheckTsRef = useRef<number>(0);
-  const [mobileNotifsEnabled, setMobileNotifsEnabled] = useState<boolean>(() =>
-    getMobileNotificationsEnabled()
-  );
 
   const runConfirmDialog = async () => {
     if (!confirmDialog) return;
@@ -462,6 +498,17 @@ export function App() {
     [nativeAndroid, showToast]
   );
 
+  const handleDownloadApkFallback = useCallback(async () => {
+    const targetApkUrl = otaManifest?.apkUrl || DEFAULT_APK_FALLBACK_URL;
+    try {
+      const { Browser } = await import('@capacitor/browser');
+      await Browser.open({ url: targetApkUrl });
+    } catch {
+      window.open(targetApkUrl, '_blank', 'noopener,noreferrer');
+    }
+    setIsOtaModalOpen(false);
+  }, [otaManifest]);
+
   const handleOtaInstallNow = async (rememberChoice: boolean) => {
     if (!otaManifest || isOtaInstalling) return;
     if (rememberChoice && !otaRequiresNativeApk) {
@@ -470,16 +517,7 @@ export function App() {
     }
 
     if (otaRequiresNativeApk) {
-      const targetApkUrl =
-        otaManifest.apkUrl ||
-        'https://github.com/lordgallego/FinTrack/releases/download/android-latest/GastoTaka.apk';
-      try {
-        const { Browser } = await import('@capacitor/browser');
-        await Browser.open({ url: targetApkUrl });
-      } catch {
-        window.open(targetApkUrl, '_blank', 'noopener,noreferrer');
-      }
-      setIsOtaModalOpen(false);
+      await handleDownloadApkFallback();
       return;
     }
 
@@ -523,17 +561,6 @@ export function App() {
         ? 'Manual updates only (no login prompts)'
         : 'Prompt enabled (Ask me)';
     showToast(label);
-  };
-
-  const handleToggleMobileNotifications = async (enabled: boolean) => {
-    const res = await toggleMobileNotifications(enabled);
-    setMobileNotifsEnabled(res.enabled);
-    showToast(res.message);
-  };
-
-  const handleSendTestNotification = async () => {
-    const res = await sendTestMobileNotification();
-    showToast(res.message);
   };
 
   // Native Android startup: read bundle version, schedule mobile-only notifications, & run initial OTA check
@@ -621,8 +648,7 @@ export function App() {
             return;
           }
           if (activeTab !== 'overview') {
-            setActiveTab('overview');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            handleTabChange('overview');
             return;
           }
           CapApp.minimizeApp().catch(() => {});
@@ -651,6 +677,7 @@ export function App() {
     isTelegramModalOpen,
     confirmDialog,
     activeTab,
+    handleTabChange,
   ]);
 
   // Keep direct-URL /features route in sync with browser history navigation
@@ -2006,6 +2033,31 @@ export function App() {
         ? 'Updated'
         : 'Logged';
     showToast(`${actionWord} ₱${data.amount.toLocaleString()} on ${data.accountName}.`);
+
+    // Mobile-only Budget Alert: fire once per day per account ONLY if total spent today exceeds ₱5,000
+    // (covers manual expenses, scanned receipts, and paid recurring bills checked off today)
+    if (nativeAndroid && data.intent === 'expense') {
+      const todayKey = toCycleKey(startOfLocalDay());
+      const txDateKey = toCycleKey(new Date(createdAt));
+      if (txDateKey === todayKey) {
+        const priorTodaySpent = transactions
+          .filter(
+            (t) =>
+              t.id !== createdId &&
+              t.intent === 'expense' &&
+              t.accountName === data.accountName &&
+              toCycleKey(new Date(t.createdAt)) === todayKey
+          )
+          .reduce((sum, t) => sum + t.amount, 0);
+        const todayTotalSpent = Math.round((priorTodaySpent + data.amount) * 100) / 100;
+        checkAndTriggerDailySpendAlert({
+          accountName: data.accountName,
+          todayTotalSpent,
+          workspaceKey: activeWorkspaceId || 'personal',
+          dateKey: todayKey,
+        }).catch(() => {});
+      }
+    }
   };
 
   // Handler: Transfer Funds (Within same workspace OR Cross-Workspace Personal ↔ Joint!)
@@ -2244,6 +2296,29 @@ export function App() {
           notes: feeNotes,
           createdAt: feeCreatedAt,
         });
+
+        if (nativeAndroid) {
+          const todayKey = toCycleKey(startOfLocalDay());
+          const feeDateKey = toCycleKey(new Date(feeCreatedAt));
+          if (feeDateKey === todayKey) {
+            const priorTodaySpent = transactions
+              .filter(
+                (t) =>
+                  t.id !== feeId &&
+                  t.intent === 'expense' &&
+                  t.accountName === fromAcc.name &&
+                  toCycleKey(new Date(t.createdAt)) === todayKey
+              )
+              .reduce((sum, t) => sum + t.amount, 0);
+            const todayTotalSpent = Math.round((priorTodaySpent + cleanFee) * 100) / 100;
+            checkAndTriggerDailySpendAlert({
+              accountName: fromAcc.name,
+              todayTotalSpent,
+              workspaceKey: activeWorkspaceId || 'personal',
+              dateKey: todayKey,
+            }).catch(() => {});
+          }
+        }
       }
     }
 
@@ -3255,6 +3330,7 @@ export function App() {
             downloadPercent={otaDownloadPercent}
             errorMessage={otaError}
             onInstallNow={handleOtaInstallNow}
+            onDownloadApkFallback={handleDownloadApkFallback}
             onLater={handleOtaLater}
           />
         )}
@@ -3281,10 +3357,7 @@ export function App() {
         incomingPairRequestCount={incomingPairRequestCount}
         onSwitchWorkspace={handleSwitchWorkspace}
         onToggleThemeMode={handleToggleThemeMode}
-        onOpenProfileTab={() => {
-          setActiveTab('profile');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
+        onOpenProfileTab={() => handleTabChange('profile')}
         onOpenDueReview={() => {
           setFocusedOccurrence(null);
           setSnoozedKeys([]);
@@ -3362,9 +3435,20 @@ export function App() {
           </div>
         )}
 
-        {/* TAB 1: Overview (Featured Card / Cash / Total Balance, Interchangeable Cards, Analytics) */}
-        {activeTab === 'overview' && (
-          <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-200">
+        <MotionConfig reducedMotion="user">
+          <AnimatePresence mode="wait" custom={tabDirection} initial={false}>
+            {/* TAB 1: Overview (Featured Card / Cash / Total Balance, Interchangeable Cards, Analytics) */}
+            {activeTab === 'overview' && (
+              <motion.div
+                key="overview"
+                custom={tabDirection}
+                variants={TAB_PANEL_VARIANTS}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                className="space-y-6 sm:space-y-8"
+              >
             <TotalNetWorth
               totalBalance={totalBalance}
               featuredAccount={featuredAccount}
@@ -3695,23 +3779,31 @@ export function App() {
               onDeleteTransaction={handleDeleteTransaction}
               limit={3}
               onViewAll={() => {
-                setActiveTab('profile');
-                setTimeout(() => {
+                handleTabChange('profile', { scrollToTop: false });
+                window.setTimeout(() => {
                   document
                     .getElementById('full-recent-activity')
                     ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }, 60);
+                }, 260);
               }}
             />
 
             {/* Spending by Category & Outflow per Account */}
             <AnalyticsSection transactions={transactions} accounts={sortedAccounts} />
-          </div>
-        )}
+              </motion.div>
+            )}
 
-        {/* TAB 2: Bills & Salary Schedule */}
-        {activeTab === 'schedules' && (
-          <div className="animate-in fade-in duration-200">
+            {/* TAB 2: Bills & Salary Schedule */}
+            {activeTab === 'schedules' && (
+              <motion.div
+                key="schedules"
+                custom={tabDirection}
+                variants={TAB_PANEL_VARIANTS}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              >
             <RecurringBillsSection
               recurringItems={recurringItems}
               accounts={sortedAccounts}
@@ -3741,12 +3833,21 @@ export function App() {
               onLogSalaryNow={() => openAddEntryModal('income', 'Salary')}
               onOpenSalaryCalculator={() => setIsSalaryCalcOpen(true)}
             />
-          </div>
-        )}
+              </motion.div>
+            )}
 
-        {/* TAB 3: Profile, Joint Account Pairing & Recent Activity */}
-        {activeTab === 'profile' && (
-          <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-200">
+            {/* TAB 3: Profile, Joint Account Pairing & Recent Activity */}
+            {activeTab === 'profile' && (
+              <motion.div
+                key="profile"
+                custom={tabDirection}
+                variants={TAB_PANEL_VARIANTS}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                className="space-y-6 sm:space-y-8"
+              >
             <ProfilePanel
               user={user}
               themeMode={themeMode}
@@ -3770,9 +3871,6 @@ export function App() {
               isCheckingUpdate={isOtaChecking}
               onChangeOtaPreference={handleChangeOtaPreference}
               onCheckForUpdates={() => runOtaCheck(true)}
-              mobileNotificationsEnabled={mobileNotifsEnabled}
-              onToggleMobileNotifications={handleToggleMobileNotifications}
-              onSendTestNotification={handleSendTestNotification}
               onSaveProfile={handleSaveProfile}
             />
 
@@ -3807,17 +3905,16 @@ export function App() {
               isJointWorkspace={activeWorkspaceId !== null}
               onDeleteTransaction={handleDeleteTransaction}
             />
-          </div>
-        )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </MotionConfig>
       </main>
 
       {/* Floating Bottom Tab Navigation (Uiverse Glass Dock) */}
       <FloatingTabs
         activeTab={activeTab}
-        onChangeTab={(tab) => {
-          setActiveTab(tab);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
+        onChangeTab={(tab) => handleTabChange(tab)}
         dueCount={allPendingOccurrences.length}
       />
 
@@ -3922,6 +4019,7 @@ export function App() {
           downloadPercent={otaDownloadPercent}
           errorMessage={otaError}
           onInstallNow={handleOtaInstallNow}
+          onDownloadApkFallback={handleDownloadApkFallback}
           onLater={handleOtaLater}
         />
       )}

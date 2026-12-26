@@ -223,12 +223,32 @@ export async function downloadAndApplyOtaUpdate(
   }
 
   const { CapacitorUpdater } = await import('@capgo/capacitor-updater');
-  let listenerHandle: { remove: () => Promise<void> } | null = null;
+  let downloadHandle: { remove: () => Promise<void> } | null = null;
+  let failedHandle: { remove: () => Promise<void> } | null = null;
+  let nativeFailureReason = '';
 
   try {
-    listenerHandle = await CapacitorUpdater.addListener('download', (event) => {
+    // Clean up any prior errored/stuck bundles so retries always start fresh
+    try {
+      const { bundles } = await CapacitorUpdater.list();
+      for (const b of bundles || []) {
+        if (b?.id && b.id !== 'builtin' && b.status === 'error') {
+          await CapacitorUpdater.delete({ id: b.id }).catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore cleanup errors
+    }
+
+    downloadHandle = await CapacitorUpdater.addListener('download', (event) => {
       const pct = Math.max(0, Math.min(100, Math.round(event.percent || 0)));
       options.onProgress?.(pct);
+    });
+
+    failedHandle = await CapacitorUpdater.addListener('downloadFailed', (event: any) => {
+      if (event?.error && typeof event.error === 'string') {
+        nativeFailureReason = event.error;
+      }
     });
 
     if (!manifest.sha256) {
@@ -249,9 +269,27 @@ export async function downloadAndApplyOtaUpdate(
     } else {
       await CapacitorUpdater.next({ id: bundle.id });
     }
+  } catch (err: any) {
+    const detail =
+      nativeFailureReason ||
+      err?.errorMessage ||
+      err?.data?.message ||
+      err?.message ||
+      'Download failed.';
+    if (
+      nativeFailureReason &&
+      err?.message &&
+      !String(err.message).includes(nativeFailureReason)
+    ) {
+      throw new Error(`${err.message} (${nativeFailureReason})`);
+    }
+    throw new Error(detail);
   } finally {
-    if (listenerHandle) {
-      await listenerHandle.remove().catch(() => {});
+    if (downloadHandle) {
+      await downloadHandle.remove().catch(() => {});
+    }
+    if (failedHandle) {
+      await failedHandle.remove().catch(() => {});
     }
   }
 }

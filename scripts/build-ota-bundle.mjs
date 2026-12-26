@@ -117,8 +117,11 @@ function main() {
   const zipBytes = zipSync(zipInput, { level: 6 });
   fs.mkdirSync(OTA_DIR, { recursive: true });
 
-  const zipPath = path.join(OTA_DIR, 'bundle.zip');
-  fs.writeFileSync(zipPath, zipBytes);
+  // Write a versioned filename so edge CDNs can never serve a stale ZIP against a fresh manifest.json
+  const versionedZipName = `bundle-${versionSuffix}.zip`;
+  fs.writeFileSync(path.join(OTA_DIR, versionedZipName), zipBytes);
+  // Keep bundle.zip as well for backwards compatibility
+  fs.writeFileSync(path.join(OTA_DIR, 'bundle.zip'), zipBytes);
 
   const zipSha256 = crypto.createHash('sha256').update(zipBytes).digest('hex');
   const sizeKB = Math.max(1, Math.round(zipBytes.byteLength / 1024));
@@ -134,9 +137,9 @@ function main() {
   const manifest = {
     version: bundleVersion,
     nativeVersion: baseVersion,
-    minNativeVersion: '1.1.0',
+    minNativeVersion: '1.2.0',
     publishedAt: new Date().toISOString(),
-    url: `${rawBaseUrl}/ota/bundle.zip`,
+    url: `${rawBaseUrl}/ota/${versionedZipName}`,
     apkUrl: 'https://github.com/lordgallego/FinTrack/releases/download/android-latest/GastoTaka.apk',
     sha256: zipSha256,
     sizeKB,
@@ -149,7 +152,7 @@ function main() {
     'utf8'
   );
 
-  console.log(`[OTA] Built bundle ${bundleVersion} (${sizeKB} KB) -> dist/ota/bundle.zip`);
+  console.log(`[OTA] Built bundle ${bundleVersion} (${sizeKB} KB) -> dist/ota/${versionedZipName}`);
 }
 
 main();
