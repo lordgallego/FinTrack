@@ -864,6 +864,7 @@ create policy "Users can delete own gmail connection"
 
 revoke all on table public.gmail_connections from anon;
 grant select, update, delete on table public.gmail_connections to authenticated;
+grant all on table public.gmail_connections to service_role;
 
 -- Encrypted OAuth refresh tokens: strictly server-only (service_role).
 -- RLS is enabled with ZERO client policies and all grants revoked from anon/authenticated.
@@ -876,6 +877,7 @@ create table if not exists public.gmail_tokens (
 
 alter table public.gmail_tokens enable row level security;
 revoke all on table public.gmail_tokens from anon, authenticated;
+grant all on table public.gmail_tokens to service_role;
 
 -- Processed & deduplicated Gmail receipt/bill emails
 create table if not exists public.gmail_processed_emails (
@@ -925,6 +927,7 @@ create policy "Users can delete own processed gmail emails"
 
 revoke all on table public.gmail_processed_emails from anon;
 grant select, update, delete on table public.gmail_processed_emails to authenticated;
+grant all on table public.gmail_processed_emails to service_role;
 
 -- Force PostgREST API to immediately reload schema cache
 notify pgrst, 'reload schema';
