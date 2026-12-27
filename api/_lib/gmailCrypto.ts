@@ -9,7 +9,9 @@ export interface SignedOAuthStatePayload {
 }
 
 const STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-const CIPHER_PREFIX = 'v1';
+const LEGACY_CIPHER_PREFIX = 'v1';
+const CIPHER_PREFIX = 'v2';
+const HKDF_SALT = Buffer.from('gastotaka-gmail-salt-v2', 'utf8');
 
 /**
  * Resolves the server secret used for AES-256-GCM token encryption and HMAC OAuth state signing.
@@ -34,15 +36,37 @@ export function getEncryptionSecret(): string {
   );
 }
 
-function deriveKey(secret: string, purpose: string): Buffer {
+function deriveLegacyV1Key(secret: string, purpose: string): Buffer {
   return crypto
     .createHash('sha256')
     .update(`${purpose}:${secret}`, 'utf8')
     .digest();
 }
 
+function deriveHkdfV2Key(secret: string, purpose: string): Buffer {
+  return Buffer.from(
+    crypto.hkdfSync(
+      'sha256',
+      Buffer.from(secret, 'utf8'),
+      HKDF_SALT,
+      Buffer.from(purpose, 'utf8'),
+      32
+    )
+  );
+}
+
+/**
+ * Constant-time string comparator using fixed-length SHA-256 digests so timing
+ * cannot leak either length or prefix matches.
+ */
+export function timingSafeStringEqual(a: string, b: string): boolean {
+  const digestA = crypto.createHash('sha256').update(String(a || ''), 'utf8').digest();
+  const digestB = crypto.createHash('sha256').update(String(b || ''), 'utf8').digest();
+  return crypto.timingSafeEqual(digestA, digestB);
+}
+
 export function encryptSecret(plaintext: string, secret = getEncryptionSecret()): string {
-  const key = deriveKey(secret, 'gastotaka-gmail-token-aes256');
+  const key = deriveHkdfV2Key(secret, 'gastotaka-gmail-token-aes256-v2');
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
@@ -52,11 +76,20 @@ export function encryptSecret(plaintext: string, secret = getEncryptionSecret())
 
 export function decryptSecret(encoded: string, secret = getEncryptionSecret()): string {
   const parts = String(encoded || '').split(':');
-  if (parts.length !== 4 || parts[0] !== CIPHER_PREFIX) {
+  if (parts.length !== 4) {
     throw new Error('Invalid encrypted secret format.');
   }
-  const [, ivB64, tagB64, cipherB64] = parts;
-  const key = deriveKey(secret, 'gastotaka-gmail-token-aes256');
+  const [version, ivB64, tagB64, cipherB64] = parts;
+
+  let key: Buffer;
+  if (version === CIPHER_PREFIX) {
+    key = deriveHkdfV2Key(secret, 'gastotaka-gmail-token-aes256-v2');
+  } else if (version === LEGACY_CIPHER_PREFIX) {
+    key = deriveLegacyV1Key(secret, 'gastotaka-gmail-token-aes256');
+  } else {
+    throw new Error('Invalid encrypted secret format.');
+  }
+
   const iv = Buffer.from(ivB64, 'base64url');
   const authTag = Buffer.from(tagB64, 'base64url');
   const ciphertext = Buffer.from(cipherB64, 'base64url');
@@ -85,7 +118,7 @@ export function signOAuthState(
   };
 
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const key = deriveKey(secret, 'gastotaka-gmail-oauth-state-hmac');
+  const key = deriveLegacyV1Key(secret, 'gastotaka-gmail-oauth-state-hmac');
   const sigB64 = crypto
     .createHmac('sha256', key)
     .update(payloadB64, 'utf8')
@@ -104,7 +137,7 @@ export function verifyOAuthState(
   }
 
   const [payloadB64, sigB64] = parts;
-  const key = deriveKey(secret, 'gastotaka-gmail-oauth-state-hmac');
+  const key = deriveLegacyV1Key(secret, 'gastotaka-gmail-oauth-state-hmac');
   const expectedSigB64 = crypto
     .createHmac('sha256', key)
     .update(payloadB64, 'utf8')

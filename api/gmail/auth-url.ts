@@ -1,10 +1,16 @@
-import { signOAuthState, getEncryptionSecret } from '../_lib/gmailCrypto.js';
+import {
+  getEncryptionSecret,
+  signOAuthState,
+  verifyOAuthState,
+} from '../_lib/gmailCrypto.js';
 import {
   ApiRequest,
   ApiResponse,
   GMAIL_READONLY_SCOPE,
   applyCors,
+  buildOAuthNonceCookie,
   getGoogleOAuthConfig,
+  getHeaderValue,
   isMissingTableError,
   parseJsonBody,
   requireAuthenticatedUser,
@@ -42,7 +48,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     const body = parseJsonBody(req);
-    const platform: 'web' | 'android' = body.platform === 'android' ? 'android' : 'web';
+    const origin = getHeaderValue(req, 'origin').trim().replace(/\/+$/, '');
+    const isNativeOrigin =
+      origin === 'https://localhost' || origin === 'capacitor://localhost';
+    const platform: 'web' | 'android' =
+      body.platform === 'android' && isNativeOrigin ? 'android' : 'web';
     const workspaceId: string | null =
       typeof body.workspaceId === 'string' && body.workspaceId.trim()
         ? body.workspaceId.trim()
@@ -56,6 +66,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       },
       secret
     );
+
+    if (platform === 'web') {
+      const { nonce } = verifyOAuthState(state, secret);
+      res.setHeader(
+        'Set-Cookie',
+        buildOAuthNonceCookie(nonce, redirectUri.startsWith('https://'))
+      );
+    }
 
     const params = new URLSearchParams({
       client_id: clientId,

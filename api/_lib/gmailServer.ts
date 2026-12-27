@@ -19,6 +19,54 @@ export interface ApiResponse {
 export const GMAIL_READONLY_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 export const DEFAULT_SITE_URL = 'https://gastotaka.vercel.app';
 export const NATIVE_GMAIL_CALLBACK_URI = 'com.gastotaka.app://gmail-connected';
+const FETCH_TIMEOUT_MS = 10000;
+
+export function buildOAuthNonceCookie(nonce: string, isHttps: boolean): string {
+  const cookieName = isHttps ? '__Host-gastotaka_gmail_nonce' : 'gastotaka_gmail_nonce';
+  const attrs = [
+    `${cookieName}=${encodeURIComponent(nonce)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=600',
+  ];
+  if (isHttps) attrs.push('Secure');
+  return attrs.join('; ');
+}
+
+export function clearOAuthNonceCookie(isHttps: boolean): string {
+  const cookieName = isHttps ? '__Host-gastotaka_gmail_nonce' : 'gastotaka_gmail_nonce';
+  const attrs = [
+    `${cookieName}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+  ];
+  if (isHttps) attrs.push('Secure');
+  return attrs.join('; ');
+}
+
+export function readOAuthNonceCookie(req: ApiRequest): string {
+  const cookieHeader = getHeaderValue(req, 'cookie');
+  if (!cookieHeader) return '';
+
+  const pairs = cookieHeader.split(';');
+  for (const pair of pairs) {
+    const idx = pair.indexOf('=');
+    if (idx === -1) continue;
+    const key = pair.slice(0, idx).trim();
+    if (key === '__Host-gastotaka_gmail_nonce' || key === 'gastotaka_gmail_nonce') {
+      const val = pair.slice(idx + 1).trim();
+      try {
+        return decodeURIComponent(val);
+      } catch {
+        return val;
+      }
+    }
+  }
+  return '';
+}
 
 const ALLOWED_ORIGINS = new Set<string>([
   'https://gastotaka.vercel.app',
@@ -64,6 +112,9 @@ export function applyCors(req: ApiRequest, res: ApiResponse, methods = 'POST, OP
   res.setHeader('Access-Control-Allow-Methods', methods);
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
 
   if (req.method === 'OPTIONS') {
     res.status(204).end();
@@ -75,8 +126,17 @@ export function applyCors(req: ApiRequest, res: ApiResponse, methods = 'POST, OP
 export function redirectResponse(res: ApiResponse, location: string): void {
   res.setHeader('Location', location);
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
   if (typeof res.writeHead === 'function') {
-    res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
+    res.writeHead(302, {
+      Location: location,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+    });
     res.end();
     return;
   }
@@ -119,6 +179,32 @@ export function getGoogleOAuthConfig(): GoogleOAuthConfig {
 
 let cachedAdminClient: SupabaseClient | null = null;
 
+export function assertValidServiceRoleKey(serviceRoleKey: string): void {
+  const key = String(serviceRoleKey || '').trim();
+  if (!key) {
+    throw new Error(
+      'Server database credentials are missing (SUPABASE_URL/VITE_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY).'
+    );
+  }
+  if (key.startsWith('sb_publishable_')) {
+    throw new Error('SUPABASE_SERVICE_ROLE_KEY cannot be an anon/publishable key.');
+  }
+  const parts = key.split('.');
+  if (parts.length === 3) {
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      if (payload?.role === 'anon') {
+        throw new Error('SUPABASE_SERVICE_ROLE_KEY cannot be an anon/publishable key.');
+      }
+    } catch (err: any) {
+      if (String(err?.message || '').includes('anon/publishable')) {
+        throw err;
+      }
+      // Non-standard key format — let Supabase client validate
+    }
+  }
+}
+
 export function getSupabaseAdmin(): SupabaseClient {
   if (cachedAdminClient) return cachedAdminClient;
 
@@ -129,6 +215,7 @@ export function getSupabaseAdmin(): SupabaseClient {
       'Server database credentials are missing (SUPABASE_URL/VITE_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY).'
     );
   }
+  assertValidServiceRoleKey(serviceRoleKey);
 
   cachedAdminClient = createClient(url, serviceRoleKey, {
     auth: {
@@ -183,6 +270,7 @@ export async function refreshGoogleAccessToken(refreshToken: string): Promise<st
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString(),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
 
   const payload: any = await resp.json().catch(() => ({}));
@@ -201,6 +289,7 @@ export async function revokeGoogleToken(token: string): Promise<void> {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
   } catch {
     // Best-effort revocation; local deletion still proceeds.

@@ -181,6 +181,27 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const reqBody = parseJsonBody(req);
     const rescanIgnored = Boolean(reqBody.rescanIgnored);
 
+    // Per-user burst cooldown for background/non-forced syncs
+    if (!rescanIgnored && conn.last_synced_at) {
+      const lastMs = new Date(conn.last_synced_at).getTime();
+      if (Number.isFinite(lastMs) && Date.now() - lastMs < 5000) {
+        res.status(200).json({
+          ok: true,
+          summary: {
+            scanned: 0,
+            newlyRecorded: 0,
+            autoAppliedReceipts: 0,
+            autoCreatedBills: 0,
+            matchedExistingBills: 0,
+            pendingReview: 0,
+            ignored: 0,
+            lastSyncedAt: conn.last_synced_at,
+          },
+        });
+        return;
+      }
+    }
+
     // 5. Query Gmail for up to 40 recent candidate messages
     const listUrl = new URL('https://gmail.googleapis.com/gmail/v1/users/me/messages');
     listUrl.searchParams.set('maxResults', '40');
@@ -188,6 +209,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     const listResp = await fetch(listUrl.toString(), {
       headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(10000),
     });
     const listPayload: any = await listResp.json().catch(() => ({}));
     if (!listResp.ok) {
@@ -240,6 +262,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       });
 
       for (const ref of refsToProcess) {
+        // Strictly validate Gmail message ID format before interpolating into API URL
+        if (!/^[A-Za-z0-9_-]{4,64}$/.test(ref.id)) continue;
+
         const existingRow = existingByMsgId.get(ref.id);
         const msgResp = await fetch(
           `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
@@ -247,6 +272,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           )}?format=full`,
           {
             headers: { Authorization: `Bearer ${accessToken}` },
+            signal: AbortSignal.timeout(10000),
           }
         );
         if (!msgResp.ok) continue;
@@ -269,79 +295,143 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           internalDateMs,
         });
 
-        let status: 'pending_review' | 'applied' | 'matched_bill' | 'dismissed' = 'dismissed';
-        let matchedRecurringId: string | null = null;
-        let createdTransactionId: string | null = null;
-        let createdRecurringId: string | null = null;
+        // Skip re-updating unchanged ignored messages during rescan
+        if (existingRow && parsed.kind === 'ignored') {
+          summary.ignored += 1;
+          continue;
+        }
+
+        const matchedBill =
+          parsed.kind === 'bill' && parsed.amount
+            ? findMatchingRecurringBill(parsed.merchant, subject, recurringCandidates)
+            : null;
+
+        const initialStatus: 'pending_review' | 'matched_bill' | 'dismissed' =
+          parsed.kind === 'ignored' || !parsed.amount
+            ? 'dismissed'
+            : matchedBill
+            ? 'matched_bill'
+            : 'pending_review';
+
+        const baseRecordPayload = {
+          user_id: user.id,
+          gmail_message_id: ref.id,
+          kind: parsed.kind,
+          status: initialStatus,
+          sender: sender.slice(0, 200),
+          subject: subject.slice(0, 240),
+          merchant: parsed.merchant.slice(0, 120),
+          amount: parsed.amount,
+          category: parsed.category,
+          payment_method: parsed.paymentMethod,
+          email_date: parsed.emailDate,
+          due_date: parsed.dueDate,
+          matched_recurring_id: matchedBill ? matchedBill.id : null,
+          created_transaction_id: null as string | null,
+          created_recurring_id: null as string | null,
+          raw_snippet: parsed.rawSnippet.slice(0, 240),
+        };
+
+        // Atomically claim (user_id, gmail_message_id) BEFORE creating transactions/bills
+        // or mutating account balances to prevent duplicate side effects under concurrent syncs.
+        let claimedId = '';
+        if (existingRow) {
+          const { data: claimedRows, error: claimErr } = await admin
+            .from('gmail_processed_emails')
+            .update(baseRecordPayload)
+            .eq('id', existingRow.id)
+            .eq('user_id', user.id)
+            .eq('kind', 'ignored')
+            .select('id');
+
+          if (claimErr || !claimedRows || claimedRows.length === 0) {
+            continue;
+          }
+          claimedId = String((claimedRows[0] as any).id);
+        } else {
+          const { data: claimed, error: claimErr } = await admin
+            .from('gmail_processed_emails')
+            .insert(baseRecordPayload)
+            .select('id')
+            .single();
+
+          if (claimErr || !claimed) {
+            continue;
+          }
+          claimedId = String((claimed as any).id);
+        }
+
+        summary.newlyRecorded += 1;
 
         if (parsed.kind === 'ignored' || !parsed.amount) {
-          status = 'dismissed';
           summary.ignored += 1;
-        } else if (parsed.kind === 'bill') {
-          const matchedBill = findMatchingRecurringBill(
-            parsed.merchant,
-            subject,
-            recurringCandidates
-          );
-          if (matchedBill) {
-            status = 'matched_bill';
-            matchedRecurringId = matchedBill.id;
-            summary.matchedExistingBills += 1;
-          } else {
-            const targetAccount = matchAccountName(
-              parsed.paymentMethod,
-              accountNames,
-              defaultAccountName
-            );
-            if (conn.auto_create_bills && targetAccount) {
-              const effectiveDate = parsed.dueDate || parsed.emailDate;
-              const { data: newRec, error: recInsertErr } = await admin
-                .from('recurring_items')
-                .insert({
-                  user_id: user.id,
-                  ...(workspaceId ? { workspace_id: workspaceId } : {}),
-                  name: parsed.merchant || subject.slice(0, 48) || 'Auto Bill',
-                  kind: 'expense',
-                  amount: parsed.amount,
-                  account_name: targetAccount,
-                  category: parsed.category || 'Utilities & Bills',
-                  recurrence: 'monthly',
-                  due_day: extractDayOfMonth(effectiveDate),
-                  start_date: effectiveDate,
-                  duration_type: 'ongoing',
-                  completed_occurrences: 0,
-                  paid_cycles: [],
-                  skipped_cycles: [],
-                  notes: `Auto-detected from Gmail: ${subject.slice(0, 120)}`,
-                  is_active: true,
-                })
-                .select('id, name, kind, amount, category, account_name, due_day, is_active')
-                .single();
+          continue;
+        }
 
-              if (!recInsertErr && newRec) {
-                status = 'applied';
-                createdRecurringId = newRec.id;
-                summary.autoCreatedBills += 1;
-                recurringCandidates.push({
-                  id: newRec.id,
-                  name: newRec.name,
-                  kind: 'expense',
-                  amount: Number(newRec.amount) || parsed.amount,
-                  category: newRec.category,
-                  accountName: newRec.account_name,
-                  dueDay: Number(newRec.due_day) || 1,
-                  isActive: true,
-                });
-              } else {
-                status = 'pending_review';
-                summary.pendingReview += 1;
-              }
-            } else {
-              status = 'pending_review';
-              summary.pendingReview += 1;
+        if (parsed.kind === 'bill') {
+          if (matchedBill) {
+            summary.matchedExistingBills += 1;
+            continue;
+          }
+
+          const targetAccount = matchAccountName(
+            parsed.paymentMethod,
+            accountNames,
+            defaultAccountName
+          );
+          if (conn.auto_create_bills && targetAccount) {
+            const effectiveDate = parsed.dueDate || parsed.emailDate;
+            const { data: newRec, error: recInsertErr } = await admin
+              .from('recurring_items')
+              .insert({
+                user_id: user.id,
+                ...(workspaceId ? { workspace_id: workspaceId } : {}),
+                name: parsed.merchant || subject.slice(0, 48) || 'Auto Bill',
+                kind: 'expense',
+                amount: parsed.amount,
+                account_name: targetAccount,
+                category: parsed.category || 'Utilities & Bills',
+                recurrence: 'monthly',
+                due_day: extractDayOfMonth(effectiveDate),
+                start_date: effectiveDate,
+                duration_type: 'ongoing',
+                completed_occurrences: 0,
+                paid_cycles: [],
+                skipped_cycles: [],
+                notes: `Auto-detected from Gmail: ${subject.slice(0, 120)}`,
+                is_active: true,
+              })
+              .select('id, name, kind, amount, category, account_name, due_day, is_active')
+              .single();
+
+            if (!recInsertErr && newRec) {
+              await admin
+                .from('gmail_processed_emails')
+                .update({
+                  status: 'applied',
+                  created_recurring_id: newRec.id,
+                })
+                .eq('id', claimedId)
+                .eq('user_id', user.id);
+              summary.autoCreatedBills += 1;
+              recurringCandidates.push({
+                id: newRec.id,
+                name: newRec.name,
+                kind: 'expense',
+                amount: Number(newRec.amount) || parsed.amount,
+                category: newRec.category,
+                accountName: newRec.account_name,
+                dueDay: Number(newRec.due_day) || 1,
+                isActive: true,
+              });
+              continue;
             }
           }
-        } else if (parsed.kind === 'receipt') {
+          summary.pendingReview += 1;
+          continue;
+        }
+
+        if (parsed.kind === 'receipt') {
           const targetAccount = matchAccountName(
             parsed.paymentMethod,
             accountNames,
@@ -370,62 +460,26 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
               .single();
 
             if (!txInsertErr && newTx) {
-              createdTransactionId = newTx.id;
               accEntry.balance = nextBalance;
-              await admin
-                .from('accounts')
-                .update({ balance: nextBalance })
-                .eq('id', accEntry.id);
-              status = 'applied';
+              await Promise.all([
+                admin
+                  .from('accounts')
+                  .update({ balance: nextBalance })
+                  .eq('id', accEntry.id),
+                admin
+                  .from('gmail_processed_emails')
+                  .update({
+                    status: 'applied',
+                    created_transaction_id: newTx.id,
+                  })
+                  .eq('id', claimedId)
+                  .eq('user_id', user.id),
+              ]);
               summary.autoAppliedReceipts += 1;
-            } else {
-              status = 'pending_review';
-              summary.pendingReview += 1;
-            }
-          } else {
-            status = 'pending_review';
-            summary.pendingReview += 1;
-          }
-        }
-
-        const recordPayload = {
-          user_id: user.id,
-          gmail_message_id: ref.id,
-          kind: parsed.kind,
-          status,
-          sender: sender.slice(0, 200),
-          subject: subject.slice(0, 240),
-          merchant: parsed.merchant.slice(0, 120),
-          amount: parsed.amount,
-          category: parsed.category,
-          payment_method: parsed.paymentMethod,
-          email_date: parsed.emailDate,
-          due_date: parsed.dueDate,
-          matched_recurring_id: matchedRecurringId,
-          created_transaction_id: createdTransactionId,
-          created_recurring_id: createdRecurringId,
-          raw_snippet: parsed.rawSnippet.slice(0, 240),
-        };
-
-        if (existingRow) {
-          if (parsed.kind !== 'ignored') {
-            const { error: updateErr } = await admin
-              .from('gmail_processed_emails')
-              .update(recordPayload)
-              .eq('id', existingRow.id)
-              .eq('user_id', user.id);
-            if (!updateErr) {
-              summary.newlyRecorded += 1;
+              continue;
             }
           }
-        } else {
-          const { error: procInsertErr } = await admin
-            .from('gmail_processed_emails')
-            .insert(recordPayload);
-
-          if (!procInsertErr) {
-            summary.newlyRecorded += 1;
-          }
+          summary.pendingReview += 1;
         }
       }
     }

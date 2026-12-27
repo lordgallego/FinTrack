@@ -304,6 +304,13 @@ const TAB_PANEL_VARIANTS = {
 const DEFAULT_APK_FALLBACK_URL =
   'https://github.com/lordgallego/FinTrack/releases/download/android-latest/GastoTaka.apk';
 
+function isValidUuid(value?: string | null): value is string {
+  return Boolean(
+    value &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+  );
+}
+
 function isFeaturesPathname(): boolean {
   if (typeof window === 'undefined') return false;
   return window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/features';
@@ -865,15 +872,19 @@ export function App() {
 
       setJointWorkspaces(builtWorkspaces);
 
-      // Fetch incoming & outgoing pairing requests
-      const { data: reqRows } = await client
-        .from('joint_pair_requests')
-        .select('*')
-        .or(`requester_id.eq.${userId},recipient_id.eq.${userId}`)
-        .eq('status', 'pending')
-        .order('created_at', { ascending: false });
+      // Fetch incoming & outgoing pairing requests (UUID-guarded filter)
+      if (isValidUuid(userId)) {
+        const { data: reqRows } = await client
+          .from('joint_pair_requests')
+          .select('*')
+          .or(`requester_id.eq.${userId},recipient_id.eq.${userId}`)
+          .eq('status', 'pending')
+          .order('created_at', { ascending: false });
 
-      setPairRequests((reqRows || []).map(mapDbPairRequest));
+        setPairRequests((reqRows || []).map(mapDbPairRequest));
+      } else {
+        setPairRequests([]);
+      }
 
       return builtWorkspaces;
     },
@@ -1278,6 +1289,7 @@ export function App() {
           showToast('Signed in.');
         }
       } else {
+        const prevUid = loadedUserIdRef.current;
         loadedUserIdRef.current = null;
         setUser(null);
         setAccounts([]);
@@ -1286,6 +1298,16 @@ export function App() {
         setGmailConnection(null);
         setGmailProcessedEmails([]);
         setGmailSchemaMissing(false);
+        try {
+          localStorage.removeItem('fintrack_user');
+          localStorage.removeItem('fintrack_payroll_prefs_v2');
+          if (prevUid) {
+            localStorage.removeItem(`fintrack_recurring_${prevUid}`);
+            localStorage.removeItem(`fintrack_active_workspace_${prevUid}`);
+          }
+        } catch {
+          // Ignore storage errors
+        }
         setIsLoadingAuth(false);
       }
     });
@@ -1298,8 +1320,11 @@ export function App() {
   // Workspace-scoped Realtime sync (Personal OR live partner sync in Joint Account!)
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase || !user?.id) return;
-    const client = supabase;
     const uid = user.id;
+    if (!isValidUuid(uid) || (activeWorkspaceId && !isValidUuid(activeWorkspaceId))) {
+      return;
+    }
+    const client = supabase;
     const wsFilter = activeWorkspaceId
       ? `workspace_id=eq.${activeWorkspaceId}`
       : `user_id=eq.${uid}`;
@@ -3237,6 +3262,7 @@ export function App() {
   };
 
   const handleSignOut = async () => {
+    const prevUid = user?.id || loadedUserIdRef.current;
     await signOut();
     loadedUserIdRef.current = null;
     setUser(null);
@@ -3249,10 +3275,22 @@ export function App() {
     setPersonalAccountsCache([]);
     setJointAccountsByWorkspace({});
     setJointSchemaMissing(false);
+    setGmailConnection(null);
+    setGmailProcessedEmails([]);
+    setGmailSchemaMissing(false);
     setSnoozedKeys([]);
     setSchemaNotice(null);
     lastAutoPromptKeyRef.current = '';
-    localStorage.removeItem('fintrack_user');
+    try {
+      localStorage.removeItem('fintrack_user');
+      localStorage.removeItem('fintrack_payroll_prefs_v2');
+      if (prevUid) {
+        localStorage.removeItem(`fintrack_recurring_${prevUid}`);
+        localStorage.removeItem(`fintrack_active_workspace_${prevUid}`);
+      }
+    } catch {
+      // Ignore storage errors
+    }
     showToast('Signed out.');
   };
 

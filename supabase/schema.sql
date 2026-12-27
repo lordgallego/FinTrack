@@ -86,7 +86,7 @@ as $$
   );
 $$;
 
--- Helper: can current user see another user's basic profile? (Only self, co-member, or pending pair request counterpart)
+-- Helper: can current user see another user's basic profile? (Only self or active joint workspace co-member)
 create or replace function public.can_view_profile(target_user_id uuid)
 returns boolean
 language sql
@@ -102,15 +102,6 @@ as $$
       join public.joint_workspace_members m2 on m1.workspace_id = m2.workspace_id
       where m1.user_id = auth.uid()
         and m2.user_id = target_user_id
-    )
-    or exists (
-      select 1
-      from public.joint_pair_requests r
-      where r.status = 'pending'
-        and (
-          (r.requester_id = auth.uid() and r.recipient_id = target_user_id)
-          or (r.recipient_id = auth.uid() and r.requester_id = target_user_id)
-        )
     );
 $$;
 
@@ -221,15 +212,35 @@ alter table public.recurring_items add column if not exists workspace_id uuid re
 create index if not exists recurring_items_workspace_idx
   on public.recurring_items (workspace_id);
 
--- Ensure authenticated users have table privileges (RLS policies still enforce row-level isolation)
+-- Ensure authenticated users have least-privilege table grants (RLS enforces row-level isolation)
+-- Anon role is explicitly revoked from all private tables.
+revoke all on table public.profiles from anon;
+revoke all on table public.accounts from anon;
+revoke all on table public.transactions from anon;
+revoke all on table public.recurring_items from anon;
+revoke all on table public.joint_workspaces from anon, authenticated;
+revoke all on table public.joint_workspace_members from anon, authenticated;
+revoke all on table public.joint_pair_requests from anon, authenticated;
+
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on public.profiles to authenticated;
 grant select, insert, update, delete on public.accounts to authenticated;
 grant select, insert, update, delete on public.transactions to authenticated;
 grant select, insert, update, delete on public.recurring_items to authenticated;
-grant select, insert, update, delete on public.joint_workspaces to authenticated;
-grant select, insert, update, delete on public.joint_workspace_members to authenticated;
-grant select, insert, update, delete on public.joint_pair_requests to authenticated;
+
+-- Joint pairing/workspace tables are READ-ONLY to authenticated clients;
+-- all mutations execute exclusively through hardened SECURITY DEFINER RPCs.
+grant select on public.joint_workspaces to authenticated;
+grant select on public.joint_workspace_members to authenticated;
+grant select on public.joint_pair_requests to authenticated;
+
+grant all on table public.profiles to service_role;
+grant all on table public.accounts to service_role;
+grant all on table public.transactions to service_role;
+grant all on table public.recurring_items to service_role;
+grant all on table public.joint_workspaces to service_role;
+grant all on table public.joint_workspace_members to service_role;
+grant all on table public.joint_pair_requests to service_role;
 
 -- 6. Enable strict Row Level Security on all tables
 alter table public.profiles enable row level security;
@@ -257,45 +268,30 @@ create policy "Users can insert own profile"
   on public.profiles for insert
   with check (auth.uid() = id);
 
--- Joint Workspaces policies (equal access for all members)
+-- Joint Workspaces policies (read-only directly; mutations go through RPCs)
 drop policy if exists "Members can view own joint workspaces" on public.joint_workspaces;
 create policy "Members can view own joint workspaces"
   on public.joint_workspaces for select
   using (public.is_joint_workspace_member(id));
 
 drop policy if exists "Members can update own joint workspaces" on public.joint_workspaces;
-create policy "Members can update own joint workspaces"
-  on public.joint_workspaces for update
-  using (public.is_joint_workspace_member(id))
-  with check (public.is_joint_workspace_member(id));
-
 drop policy if exists "Members can delete own joint workspaces" on public.joint_workspaces;
-create policy "Members can delete own joint workspaces"
-  on public.joint_workspaces for delete
-  using (public.is_joint_workspace_member(id));
 
--- Joint Workspace Members policies
+-- Joint Workspace Members policies (read-only directly; opt-out goes through RPC)
 drop policy if exists "Members can view workspace memberships" on public.joint_workspace_members;
 create policy "Members can view workspace memberships"
   on public.joint_workspace_members for select
   using (user_id = auth.uid() or public.is_joint_workspace_member(workspace_id));
 
 drop policy if exists "Members can opt out of workspace" on public.joint_workspace_members;
-create policy "Members can opt out of workspace"
-  on public.joint_workspace_members for delete
-  using (user_id = auth.uid());
 
--- Joint Pair Requests policies
+-- Joint Pair Requests policies (read-only directly; send/respond/cancel go through RPCs)
 drop policy if exists "Users can view own pair requests" on public.joint_pair_requests;
 create policy "Users can view own pair requests"
   on public.joint_pair_requests for select
   using (auth.uid() = requester_id or auth.uid() = recipient_id);
 
 drop policy if exists "Users can cancel own outgoing pair requests" on public.joint_pair_requests;
-create policy "Users can cancel own outgoing pair requests"
-  on public.joint_pair_requests for update
-  using (auth.uid() = requester_id or auth.uid() = recipient_id)
-  with check (auth.uid() = requester_id or auth.uid() = recipient_id);
 
 -- Accounts policies (Personal private OR Joint equal access)
 drop policy if exists "Users can view own accounts" on public.accounts;
@@ -310,8 +306,11 @@ drop policy if exists "Users can insert own accounts" on public.accounts;
 create policy "Users can insert own accounts"
   on public.accounts for insert
   with check (
-    (workspace_id is null and auth.uid() = user_id)
-    or (workspace_id is not null and public.is_joint_workspace_member(workspace_id))
+    auth.uid() = user_id
+    and (
+      workspace_id is null
+      or public.is_joint_workspace_member(workspace_id)
+    )
   );
 
 drop policy if exists "Users can update own accounts" on public.accounts;
@@ -347,8 +346,11 @@ drop policy if exists "Users can insert own transactions" on public.transactions
 create policy "Users can insert own transactions"
   on public.transactions for insert
   with check (
-    (workspace_id is null and auth.uid() = user_id)
-    or (workspace_id is not null and public.is_joint_workspace_member(workspace_id))
+    auth.uid() = user_id
+    and (
+      workspace_id is null
+      or public.is_joint_workspace_member(workspace_id)
+    )
   );
 
 drop policy if exists "Users can update own transactions" on public.transactions;
@@ -384,8 +386,11 @@ drop policy if exists "Users can insert own recurring items" on public.recurring
 create policy "Users can insert own recurring items"
   on public.recurring_items for insert
   with check (
-    (workspace_id is null and auth.uid() = user_id)
-    or (workspace_id is not null and public.is_joint_workspace_member(workspace_id))
+    auth.uid() = user_id
+    and (
+      workspace_id is null
+      or public.is_joint_workspace_member(workspace_id)
+    )
   );
 
 drop policy if exists "Users can update own recurring items" on public.recurring_items;
@@ -738,6 +743,15 @@ begin
 end;
 $$;
 
+revoke all on function public.is_joint_workspace_member(uuid) from public, anon;
+revoke all on function public.can_view_profile(uuid) from public, anon;
+revoke all on function public.send_joint_pair_request(text, text, uuid) from public, anon;
+revoke all on function public.respond_joint_pair_request(uuid, boolean) from public, anon;
+revoke all on function public.cancel_joint_pair_request(uuid) from public, anon;
+revoke all on function public.opt_out_joint_workspace(uuid) from public, anon;
+revoke all on function public.delete_joint_workspace(uuid) from public, anon;
+revoke all on function public.rename_joint_workspace(uuid, text) from public, anon;
+
 grant execute on function public.is_joint_workspace_member(uuid) to authenticated;
 grant execute on function public.can_view_profile(uuid) to authenticated;
 grant execute on function public.send_joint_pair_request(text, text, uuid) to authenticated;
@@ -816,6 +830,8 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute procedure public.handle_new_user();
 
+revoke all on function public.handle_new_user() from public, anon, authenticated;
+
 -- 10. Enable Supabase Realtime publication for live partner sync
 do $$
 begin
@@ -855,7 +871,13 @@ drop policy if exists "Users can update own gmail connection" on public.gmail_co
 create policy "Users can update own gmail connection"
   on public.gmail_connections for update
   using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  with check (
+    auth.uid() = user_id
+    and (
+      target_workspace_id is null
+      or public.is_joint_workspace_member(target_workspace_id)
+    )
+  );
 
 drop policy if exists "Users can delete own gmail connection" on public.gmail_connections;
 create policy "Users can delete own gmail connection"

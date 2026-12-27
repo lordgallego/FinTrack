@@ -1,13 +1,19 @@
-import { encryptSecret, verifyOAuthState } from '../_lib/gmailCrypto.js';
+import {
+  encryptSecret,
+  timingSafeStringEqual,
+  verifyOAuthState,
+} from '../_lib/gmailCrypto.js';
 import {
   ApiRequest,
   ApiResponse,
   GMAIL_READONLY_SCOPE,
   NATIVE_GMAIL_CALLBACK_URI,
+  clearOAuthNonceCookie,
   getCanonicalSiteUrl,
   getGoogleOAuthConfig,
   getQueryValue,
   getSupabaseAdmin,
+  readOAuthNonceCookie,
   redirectResponse,
 } from '../_lib/gmailServer.js';
 
@@ -51,12 +57,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   let platform: 'web' | 'android' = 'web';
   let userId = '';
   let workspaceId: string | null = null;
+  let stateNonce = '';
 
   try {
     const verified = verifyOAuthState(stateParam);
     platform = verified.platform;
     userId = verified.userId;
     workspaceId = verified.workspaceId;
+    stateNonce = verified.nonce;
   } catch (err: any) {
     redirectResponse(
       res,
@@ -66,6 +74,24 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       })
     );
     return;
+  }
+
+  // Bind web OAuth callbacks to the same browser session via HttpOnly nonce cookie (Connect-CSRF defense)
+  if (platform === 'web') {
+    const isHttps = getCanonicalSiteUrl().startsWith('https://');
+    const cookieNonce = readOAuthNonceCookie(req);
+    res.setHeader('Set-Cookie', clearOAuthNonceCookie(isHttps));
+    if (!cookieNonce || !stateNonce || !timingSafeStringEqual(cookieNonce, stateNonce)) {
+      redirectResponse(
+        res,
+        buildReturnUrl('web', {
+          ok: false,
+          error:
+            'OAuth session cookie expired or mismatched. Please connect Gmail again from the same browser.',
+        })
+      );
+      return;
+    }
   }
 
   if (oauthError) {
@@ -107,6 +133,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: tokenBody.toString(),
+      signal: AbortSignal.timeout(10000),
     });
     const tokenPayload: any = await tokenResp.json().catch(() => ({}));
     if (!tokenResp.ok || !tokenPayload.access_token) {
@@ -149,6 +176,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     let gmailAddress = '';
     const profileResp = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', {
       headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(10000),
     });
     if (profileResp.ok) {
       const profileJson: any = await profileResp.json().catch(() => ({}));
@@ -157,6 +185,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (!gmailAddress) {
       const userInfoResp = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
         headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(10000),
       });
       if (userInfoResp.ok) {
         const infoJson: any = await userInfoResp.json().catch(() => ({}));

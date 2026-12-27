@@ -152,7 +152,22 @@ export async function checkForOtaUpdate(): Promise<OtaCheckResult> {
         ? data.sha256.trim().toLowerCase()
         : '';
 
-    if (!remoteVersion || !/^https:\/\/.+\.zip(\?.*)?$/i.test(bundleUrl) || !bundleSha256) {
+    const manifestUrlObj = new URL(getOtaManifestUrl());
+    let parsedBundleUrl: URL | null = null;
+    try {
+      parsedBundleUrl = new URL(bundleUrl);
+    } catch {
+      parsedBundleUrl = null;
+    }
+
+    if (
+      !remoteVersion ||
+      !parsedBundleUrl ||
+      parsedBundleUrl.protocol !== 'https:' ||
+      parsedBundleUrl.origin !== manifestUrlObj.origin ||
+      !/\.zip$/i.test(parsedBundleUrl.pathname) ||
+      !bundleSha256
+    ) {
       return {
         available: false,
         currentVersion,
@@ -161,16 +176,24 @@ export async function checkForOtaUpdate(): Promise<OtaCheckResult> {
       };
     }
 
+    let safeApkUrl = DEFAULT_APK_URL;
+    if (typeof data.apkUrl === 'string' && data.apkUrl.trim()) {
+      const candidateApk = data.apkUrl.trim();
+      if (
+        candidateApk.startsWith('https://github.com/lordgallego/FinTrack/') ||
+        candidateApk.startsWith(`${manifestUrlObj.origin}/`)
+      ) {
+        safeApkUrl = candidateApk;
+      }
+    }
+
     const manifest: OtaManifest = {
       version: remoteVersion,
       nativeVersion: data.nativeVersion,
       minNativeVersion: data.minNativeVersion,
       publishedAt: data.publishedAt,
-      url: bundleUrl,
-      apkUrl:
-        typeof data.apkUrl === 'string' && /^https:\/\//i.test(data.apkUrl)
-          ? data.apkUrl.trim()
-          : DEFAULT_APK_URL,
+      url: parsedBundleUrl.toString(),
+      apkUrl: safeApkUrl,
       sha256: bundleSha256,
       sizeKB: typeof data.sizeKB === 'number' ? data.sizeKB : undefined,
       notes: typeof data.notes === 'string' ? data.notes : undefined,

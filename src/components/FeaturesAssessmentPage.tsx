@@ -166,15 +166,36 @@ const SECURITY_CONTROLS: SecurityControl[] = [
     ],
   },
   {
-    title: 'PostgreSQL Row-Level Security (RLS) on All 7 Tables + Storage',
+    title: 'PostgreSQL Row-Level Security (RLS) on All 10 Tables + Storage',
     status: 'Enforced',
     scope: 'supabase/schema.sql',
     icon: <Database className="w-5 h-5" />,
     details: [
-      'Strict RLS enabled across profiles, accounts, transactions, recurring_items, joint_workspaces, joint_workspace_members, and joint_pair_requests.',
-      'Personal records (workspace_id IS NULL) are strictly isolated via auth.uid() = user_id across SELECT, INSERT, UPDATE, and DELETE policies.',
-      'Joint records (workspace_id IS NOT NULL) are gated exclusively through the SECURITY DEFINER helper is_joint_workspace_member(ws_id), preventing unauthorized cross-tenant reads or writes and avoiding RLS recursion.',
+      'Strict RLS enabled across profiles, accounts, transactions, recurring_items, joint_workspaces, joint_workspace_members, joint_pair_requests, gmail_connections, gmail_tokens, and gmail_processed_emails.',
+      'Personal records (workspace_id IS NULL) are strictly isolated via auth.uid() = user_id across SELECT, INSERT, UPDATE, and DELETE policies; INSERT policies also pin auth.uid() = user_id inside joint workspaces to prevent actor spoofing.',
+      'Joint pairing/workspace tables are read-only directly for authenticated clients; all mutations run exclusively through hardened SECURITY DEFINER RPCs with explicit PUBLIC/anon EXECUTE revokes.',
       'Avatar Storage bucket (storage.objects) enforces per-user folder isolation (auth.uid()::text = (storage.foldername(name))[1]), 2 MB size cap, and MIME allowlist (JPEG, PNG, WebP).',
+    ],
+  },
+  {
+    title: 'Gmail OAuth (gmail.readonly) & Encrypted Token Storage',
+    status: 'Enforced',
+    scope: 'api/_lib/gmailCrypto.ts · api/_lib/gmailServer.ts · api/gmail/*',
+    icon: <Lock className="w-5 h-5" />,
+    details: [
+      'OAuth refresh tokens are encrypted server-side with HKDF-SHA256 + AES-256-GCM (v2, with v1 backward compatibility) and stored inside public.gmail_tokens with zero client RLS policies and anon/authenticated grants revoked.',
+      'Web OAuth flows bind state to an HttpOnly __Host-gastotaka_gmail_nonce cookie (SameSite=Lax, Secure) with constant-time SHA-256 comparison to stop Connect-CSRF attacks.',
+      'Sync claims (user_id, gmail_message_id) atomically before creating transactions/bills or deducting balances, validates message IDs, enforces a burst cooldown, and pins outbound fetch timeouts.',
+    ],
+  },
+  {
+    title: 'Capacitor 8 Android Native & Origin-Pinned OTA Security',
+    status: 'Enforced',
+    scope: 'AndroidManifest.xml · capacitor.config.ts · otaUpdater.ts',
+    icon: <Smartphone className="w-5 h-5" />,
+    details: [
+      'AndroidManifest enforces allowBackup="false" and usesCleartextTraffic="false"; Capacitor sets allowMixedContent: false and webContentsDebuggingEnabled: false in production.',
+      'Self-hosted OTA updates strictly require HTTPS, pin bundle ZIP URLs to the manifest origin, restrict APK fallback URLs to trusted GitHub/origin paths, and verify lowercase 64-char SHA-256 checksums before applying.',
     ],
   },
   {
@@ -205,9 +226,9 @@ const SECURITY_CONTROLS: SecurityControl[] = [
     scope: 'vercel.json',
     icon: <Globe className="w-5 h-5" />,
     details: [
-      'Strict-Transport-Security: max-age=63072000; includeSubDomains; preload (2-year HSTS enforcing HTTPS).',
+      'Strict-Transport-Security: max-age=63072000; includeSubDomains; preload (2-year HSTS enforcing HTTPS) plus upgrade-insecure-requests in CSP.',
       'Content-Security-Policy: Locks default-src to self, blocks framing (frame-ancestors "none"), disables plugins (object-src "none"), pins base-uri and form-action to self, and scopes WebAssembly strictly via wasm-unsafe-eval + blob: worker-src for Tesseract.',
-      'X-Frame-Options: DENY, X-Content-Type-Options: nosniff, Referrer-Policy: strict-origin-when-cross-origin, and Permissions-Policy: camera=(), microphone=(), geolocation=() blocking unneeded hardware sensors.',
+      'Enforces X-Frame-Options: DENY, X-Content-Type-Options: nosniff, X-Permitted-Cross-Domain-Policies: none, Cross-Origin-Opener-Policy: same-origin-allow-popups, Referrer-Policy, and Permissions-Policy; /api/* responses additionally enforce Cache-Control: no-store and Referrer-Policy: no-referrer.',
     ],
   },
   {
@@ -377,7 +398,7 @@ export const FeaturesAssessmentPage: React.FC<FeaturesAssessmentPageProps> = ({
                 Database Isolation
               </div>
               <div className="text-lg sm:text-xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
-                7 / 7 Tables RLS
+                10 / 10 Tables RLS
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                 + Storage bucket user-folder RLS
@@ -389,10 +410,10 @@ export const FeaturesAssessmentPage: React.FC<FeaturesAssessmentPageProps> = ({
                 Edge Hardening
               </div>
               <div className="text-lg sm:text-xl font-black text-indigo-600 dark:text-indigo-400 mt-1">
-                6 Security Headers
+                8 Security Headers
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                2-yr HSTS · CSP · DENY Framing
+                2-yr HSTS · CSP · COOP · DENY Framing
               </div>
             </div>
 
