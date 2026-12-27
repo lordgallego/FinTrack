@@ -16,6 +16,7 @@ import { AddRecurringModal } from './components/AddRecurringModal';
 import { DueConfirmationModal } from './components/DueConfirmationModal';
 import { ProfilePanel } from './components/ProfilePanel';
 import { JointAccountSection } from './components/JointAccountSection';
+import { GmailSyncSection } from './components/GmailSyncSection';
 import { ConfirmDialog, ConfirmDialogState } from './components/ConfirmDialog';
 import {
   SalaryCalculatorModal,
@@ -42,7 +43,17 @@ import {
   JointMember,
   JointWorkspace,
   JointPairRequest,
+  GmailConnection,
+  GmailProcessedEmail,
 } from './types';
+import {
+  disconnectGmailAccount,
+  fetchGmailState,
+  markGmailEmailStatus,
+  requestGmailAuthUrl,
+  triggerGmailSync,
+  updateGmailPreferences,
+} from './lib/gmailSync';
 import {
   supabase,
   isSupabaseConfigured,
@@ -360,6 +371,15 @@ export function App() {
     Record<string, Account[]>
   >({});
 
+  // Gmail OAuth Bill & Receipt Auto-Tracker states
+  const [gmailConnection, setGmailConnection] = useState<GmailConnection | null>(null);
+  const [gmailProcessedEmails, setGmailProcessedEmails] = useState<GmailProcessedEmail[]>([]);
+  const [gmailSchemaMissing, setGmailSchemaMissing] = useState(false);
+  const [isGmailConnecting, setIsGmailConnecting] = useState(false);
+  const [isGmailSyncing, setIsGmailSyncing] = useState(false);
+  const gmailLastAutoSyncRef = useRef<number>(0);
+  const gmailWebCallbackRef = useRef<boolean>(false);
+
   // Interchangeable card layout state (Hero slot + ordered grid cards)
   const [cardLayout, setCardLayout] = useState<CardLayoutState | null>(null);
   const [isSwapMode, setIsSwapMode] = useState(false);
@@ -594,6 +614,22 @@ export function App() {
       .then(async ({ App: CapApp }) => {
         urlHandle = await CapApp.addListener('appUrlOpen', async ({ url }) => {
           const res = await handleNativeOAuthCallbackUrl(url);
+          if (res.handled && res.gmailCallback) {
+            if (res.gmailCallback.ok) {
+              showToast('Gmail connected! Syncing recent receipts & bills...');
+              handleTabChange('profile');
+              if (loadedUserIdRef.current) {
+                const state = await fetchGmailState(loadedUserIdRef.current);
+                setGmailConnection(state.connection);
+                setGmailProcessedEmails(state.emails);
+                setGmailSchemaMissing(state.schemaMissing);
+                await handleSyncGmailNow();
+              }
+            } else if (res.gmailCallback.error) {
+              showToast(res.gmailCallback.error);
+            }
+            return;
+          }
           if (res.handled && res.error) {
             showToast(res.error);
           }
@@ -1158,11 +1194,15 @@ export function App() {
         }
         setActiveWorkspaceId(initialWorkspaceId);
 
-        // 3. Load active workspace data + cache account cards across all workspaces for cross-transfers
-        await Promise.all([
+        // 3. Load active workspace data + cache account cards across all workspaces for cross-transfers + Gmail state
+        const [, , gmailState] = await Promise.all([
           loadWorkspaceData(userId, initialWorkspaceId),
           loadAllWorkspaceAccountSummaries(userId, workspaces),
+          fetchGmailState(userId),
         ]);
+        setGmailConnection(gmailState.connection);
+        setGmailProcessedEmails(gmailState.emails);
+        setGmailSchemaMissing(gmailState.schemaMissing);
       } catch (err) {
         console.error('Error fetching user data:', err);
       } finally {
@@ -1243,6 +1283,9 @@ export function App() {
         setAccounts([]);
         setTransactions([]);
         setRecurringItems([]);
+        setGmailConnection(null);
+        setGmailProcessedEmails([]);
+        setGmailSchemaMissing(false);
         setIsLoadingAuth(false);
       }
     });
@@ -3282,6 +3325,255 @@ export function App() {
     ? activeUnSnoozedPending
     : allPendingOccurrences;
 
+  // Gmail OAuth Bill & Receipt Auto-Tracker handlers
+  const handleSyncGmailNow = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!user || isGmailSyncing) return;
+      setIsGmailSyncing(true);
+      try {
+        const summary = await triggerGmailSync();
+        const gmailState = await fetchGmailState(user.id);
+        setGmailConnection(gmailState.connection);
+        setGmailProcessedEmails(gmailState.emails);
+        setGmailSchemaMissing(gmailState.schemaMissing);
+
+        if (
+          summary.autoAppliedReceipts > 0 ||
+          summary.autoCreatedBills > 0 ||
+          summary.matchedExistingBills > 0
+        ) {
+          await loadWorkspaceData(user.id, activeWorkspaceId);
+          await loadAllWorkspaceAccountSummaries(user.id, jointWorkspaces);
+        }
+
+        if (!options?.silent) {
+          const parts: string[] = [];
+          if (summary.autoAppliedReceipts > 0) {
+            parts.push(`${summary.autoAppliedReceipts} receipt(s) logged`);
+          }
+          if (summary.autoCreatedBills > 0) {
+            parts.push(`${summary.autoCreatedBills} bill(s) added`);
+          }
+          if (summary.matchedExistingBills > 0) {
+            parts.push(`${summary.matchedExistingBills} bill(s) matched`);
+          }
+          if (summary.pendingReview > 0) {
+            parts.push(`${summary.pendingReview} waiting for review`);
+          }
+          showToast(
+            parts.length > 0
+              ? `Gmail synced: ${parts.join(', ')}.`
+              : `Gmail synced — no new receipts or bills (${summary.scanned} checked).`
+          );
+        } else if (
+          summary.autoAppliedReceipts > 0 ||
+          summary.autoCreatedBills > 0 ||
+          summary.pendingReview > 0
+        ) {
+          showToast(
+            `Gmail updated: ${summary.autoAppliedReceipts} receipt(s), ${summary.autoCreatedBills} bill(s), ${summary.pendingReview} to review.`
+          );
+        }
+      } catch (err: any) {
+        if (!options?.silent) {
+          showToast(err?.message || 'Gmail sync failed.');
+        }
+        if (user) {
+          const gmailState = await fetchGmailState(user.id).catch(() => null);
+          if (gmailState) {
+            setGmailConnection(gmailState.connection);
+            setGmailProcessedEmails(gmailState.emails);
+          }
+        }
+      } finally {
+        setIsGmailSyncing(false);
+      }
+    },
+    [
+      user,
+      isGmailSyncing,
+      activeWorkspaceId,
+      jointWorkspaces,
+      loadWorkspaceData,
+      loadAllWorkspaceAccountSummaries,
+      showToast,
+    ]
+  );
+
+  const handleConnectGmail = async () => {
+    if (!user || isGmailConnecting) return;
+    setIsGmailConnecting(true);
+    try {
+      const url = await requestGmailAuthUrl({
+        workspaceId: activeWorkspaceId,
+      });
+      if (nativeAndroid) {
+        const { Browser } = await import('@capacitor/browser');
+        await Browser.open({ url, presentationStyle: 'popover' });
+      } else {
+        window.location.assign(url);
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Could not start Gmail connection.');
+    } finally {
+      setIsGmailConnecting(false);
+    }
+  };
+
+  const handleDisconnectGmail = () => {
+    if (!user || !gmailConnection) return;
+    setConfirmDialog({
+      title: 'Disconnect Gmail?',
+      message: `Stop scanning ${gmailConnection.gmailAddress} for receipts and bills? Your already-logged transactions and scheduled bills will stay intact.`,
+      confirmLabel: 'Disconnect',
+      variant: 'danger',
+      onConfirm: async () => {
+        await disconnectGmailAccount();
+        setGmailConnection(null);
+        showToast('Gmail disconnected.');
+      },
+    });
+  };
+
+  const handleUpdateGmailPreferences = async (
+    patch: Partial<{
+      syncEnabled: boolean;
+      autoApplyReceipts: boolean;
+      autoCreateBills: boolean;
+      defaultAccountName: string | null;
+      targetWorkspaceId: string | null;
+    }>
+  ) => {
+    if (!user) return;
+    try {
+      const updated = await updateGmailPreferences(user.id, patch);
+      if (updated) setGmailConnection(updated);
+      showToast('Gmail preferences saved.');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update Gmail preferences.');
+    }
+  };
+
+  const handleApproveGmailEmail = async (
+    email: GmailProcessedEmail,
+    accountName: string
+  ) => {
+    if (!user || !email.amount) return;
+    try {
+      if (email.kind === 'bill') {
+        const effectiveDate =
+          email.dueDate || email.emailDate || toCycleKey(startOfLocalDay());
+        const dueDayPart = Number(effectiveDate.split('-')[2]) || 1;
+        await handleSaveRecurring({
+          name: email.merchant || email.subject.slice(0, 48) || 'Gmail Bill',
+          kind: 'expense',
+          amount: email.amount,
+          accountName,
+          category: email.category || 'Utilities & Bills',
+          recurrence: 'monthly',
+          dueDay: Math.min(31, Math.max(1, dueDayPart)),
+          startDate: effectiveDate,
+          durationType: 'ongoing',
+          paidCycles: [],
+          notes: `Added from Gmail: ${email.subject.slice(0, 120)}`,
+          isActive: true,
+        });
+      } else {
+        await handleAddTransaction({
+          accountName,
+          amount: email.amount,
+          intent: 'expense',
+          category: email.category || 'Other',
+          notes: `${email.merchant} (Gmail receipt)`,
+          entryDate: email.emailDate || undefined,
+        });
+      }
+
+      await markGmailEmailStatus(user.id, email.id, 'applied');
+      setGmailProcessedEmails((prev) =>
+        prev.map((row) => (row.id === email.id ? { ...row, status: 'applied' } : row))
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Could not apply Gmail item.');
+    }
+  };
+
+  const handleDismissGmailEmail = async (email: GmailProcessedEmail) => {
+    if (!user) return;
+    try {
+      await markGmailEmailStatus(user.id, email.id, 'dismissed');
+      setGmailProcessedEmails((prev) =>
+        prev.map((row) =>
+          row.id === email.id ? { ...row, status: 'dismissed' } : row
+        )
+      );
+      showToast('Dismissed Gmail item.');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not dismiss item.');
+    }
+  };
+
+  // Handle web redirect callback (?gmail_connected=1 or ?gmail_error=...)
+  useEffect(() => {
+    if (!user || gmailWebCallbackRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const connected = params.get('gmail_connected');
+    const gmailErr = params.get('gmail_error');
+    if (!connected && !gmailErr) return;
+
+    gmailWebCallbackRef.current = true;
+    params.delete('gmail_connected');
+    params.delete('gmail_error');
+    const nextSearch = params.toString();
+    const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+
+    if (gmailErr) {
+      showToast(`Gmail error: ${gmailErr}`);
+      return;
+    }
+
+    if (connected === '1') {
+      handleTabChange('profile');
+      showToast('Gmail connected! Syncing recent receipts & bills...');
+      fetchGmailState(user.id)
+        .then((state) => {
+          setGmailConnection(state.connection);
+          setGmailProcessedEmails(state.emails);
+          setGmailSchemaMissing(state.schemaMissing);
+          return handleSyncGmailNow();
+        })
+        .catch(() => {});
+    }
+  }, [user, handleTabChange, handleSyncGmailNow, showToast]);
+
+  // Background auto-sync (throttled to max once every 15 minutes)
+  useEffect(() => {
+    if (!user || !gmailConnection?.syncEnabled || gmailSchemaMissing) return;
+    const now = Date.now();
+    const lastSyncTs = gmailConnection.lastSyncedAt
+      ? new Date(gmailConnection.lastSyncedAt).getTime()
+      : 0;
+    const throttleMs = 15 * 60 * 1000;
+    if (now - gmailLastAutoSyncRef.current < throttleMs) return;
+    if (lastSyncTs && now - lastSyncTs < throttleMs) {
+      gmailLastAutoSyncRef.current = now;
+      return;
+    }
+
+    gmailLastAutoSyncRef.current = now;
+    const timer = window.setTimeout(() => {
+      handleSyncGmailNow({ silent: true });
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [
+    user,
+    gmailConnection?.syncEnabled,
+    gmailConnection?.lastSyncedAt,
+    gmailSchemaMissing,
+    handleSyncGmailNow,
+  ]);
+
   if (isFeaturesRoute) {
     return (
       <FeaturesAssessmentPage
@@ -3896,6 +4188,32 @@ export function App() {
               onRenameWorkspace={handleRenameWorkspace}
               onOptOutWorkspace={handleOptOutWorkspace}
               onDeleteWorkspace={handleDeleteWorkspace}
+            />
+
+            <GmailSyncSection
+              connection={gmailConnection}
+              processedEmails={gmailProcessedEmails}
+              accounts={sortedAccounts}
+              jointWorkspaces={jointWorkspaces}
+              schemaMissing={gmailSchemaMissing}
+              isConnecting={isGmailConnecting}
+              isSyncing={isGmailSyncing}
+              onConnect={handleConnectGmail}
+              onSyncNow={() => handleSyncGmailNow()}
+              onDisconnect={handleDisconnectGmail}
+              onUpdatePreferences={handleUpdateGmailPreferences}
+              onApproveEmail={handleApproveGmailEmail}
+              onDismissEmail={handleDismissGmailEmail}
+              onRetrySchemaCheck={async () => {
+                if (!user) return;
+                const state = await fetchGmailState(user.id);
+                setGmailConnection(state.connection);
+                setGmailProcessedEmails(state.emails);
+                setGmailSchemaMissing(state.schemaMissing);
+                if (!state.schemaMissing) {
+                  showToast('Gmail tables detected!');
+                }
+              }}
             />
 
             <TransactionList

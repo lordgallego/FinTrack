@@ -140,10 +140,13 @@ export async function signInWithGoogle() {
   });
 }
 
-// Complete native Android OAuth deep-link callback (com.gastotaka.app://auth-callback?code=...)
-export async function handleNativeOAuthCallbackUrl(
-  url: string
-): Promise<{ handled: boolean; error?: string }> {
+// Complete native Android OAuth deep-link callback
+// Handles both Supabase login (com.gastotaka.app://auth-callback) and Gmail OAuth (com.gastotaka.app://gmail-connected)
+export async function handleNativeOAuthCallbackUrl(url: string): Promise<{
+  handled: boolean;
+  error?: string;
+  gmailCallback?: { ok: boolean; error?: string };
+}> {
   if (!url || !url.startsWith('com.gastotaka.app://')) {
     return { handled: false };
   }
@@ -155,13 +158,29 @@ export async function handleNativeOAuthCallbackUrl(
     // Ignore if custom tab is already closed
   }
 
-  if (!isSupabaseConfigured || !supabase) {
-    return { handled: true, error: 'Supabase is not configured.' };
-  }
-
   try {
     const parsed = new URL(url);
     const searchParams = parsed.searchParams;
+
+    if (url.startsWith('com.gastotaka.app://gmail-connected')) {
+      const status = searchParams.get('status');
+      const errMsg = searchParams.get('error');
+      if (status === 'ok') {
+        return { handled: true, gmailCallback: { ok: true } };
+      }
+      return {
+        handled: true,
+        gmailCallback: {
+          ok: false,
+          error: (errMsg || 'Gmail connection was cancelled.').replace(/\+/g, ' '),
+        },
+      };
+    }
+
+    if (!isSupabaseConfigured || !supabase) {
+      return { handled: true, error: 'Supabase is not configured.' };
+    }
+
     const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
 
     const errDesc =

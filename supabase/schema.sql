@@ -829,5 +829,102 @@ begin
   end if;
 end $$;
 
+-- 11. Gmail OAuth Bill & Receipt Auto-Tracker tables
+create table if not exists public.gmail_connections (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  gmail_address text not null,
+  sync_enabled boolean not null default true,
+  auto_apply_receipts boolean not null default true,
+  auto_create_bills boolean not null default true,
+  default_account_name text,
+  target_workspace_id uuid references public.joint_workspaces(id) on delete set null,
+  last_synced_at timestamptz,
+  last_error text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.gmail_connections enable row level security;
+
+drop policy if exists "Users can view own gmail connection" on public.gmail_connections;
+create policy "Users can view own gmail connection"
+  on public.gmail_connections for select
+  using (auth.uid() = user_id);
+
+drop policy if exists "Users can update own gmail connection" on public.gmail_connections;
+create policy "Users can update own gmail connection"
+  on public.gmail_connections for update
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Users can delete own gmail connection" on public.gmail_connections;
+create policy "Users can delete own gmail connection"
+  on public.gmail_connections for delete
+  using (auth.uid() = user_id);
+
+revoke all on table public.gmail_connections from anon;
+grant select, update, delete on table public.gmail_connections to authenticated;
+
+-- Encrypted OAuth refresh tokens: strictly server-only (service_role).
+-- RLS is enabled with ZERO client policies and all grants revoked from anon/authenticated.
+create table if not exists public.gmail_tokens (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  encrypted_refresh_token text not null,
+  scopes text not null default 'https://www.googleapis.com/auth/gmail.readonly',
+  updated_at timestamptz not null default now()
+);
+
+alter table public.gmail_tokens enable row level security;
+revoke all on table public.gmail_tokens from anon, authenticated;
+
+-- Processed & deduplicated Gmail receipt/bill emails
+create table if not exists public.gmail_processed_emails (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  gmail_message_id text not null,
+  kind text not null check (kind in ('receipt', 'bill', 'ignored')),
+  status text not null check (status in ('pending_review', 'applied', 'matched_bill', 'dismissed')),
+  sender text not null default '',
+  subject text not null default '',
+  merchant text not null default '',
+  amount numeric(14, 2),
+  category text,
+  payment_method text,
+  email_date date,
+  due_date date,
+  matched_recurring_id uuid references public.recurring_items(id) on delete set null,
+  created_transaction_id uuid references public.transactions(id) on delete set null,
+  created_recurring_id uuid references public.recurring_items(id) on delete set null,
+  raw_snippet text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create unique index if not exists idx_gmail_processed_user_msg
+  on public.gmail_processed_emails (user_id, gmail_message_id);
+
+create index if not exists idx_gmail_processed_user_created
+  on public.gmail_processed_emails (user_id, created_at desc);
+
+alter table public.gmail_processed_emails enable row level security;
+
+drop policy if exists "Users can view own processed gmail emails" on public.gmail_processed_emails;
+create policy "Users can view own processed gmail emails"
+  on public.gmail_processed_emails for select
+  using (auth.uid() = user_id);
+
+drop policy if exists "Users can update own processed gmail emails" on public.gmail_processed_emails;
+create policy "Users can update own processed gmail emails"
+  on public.gmail_processed_emails for update
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Users can delete own processed gmail emails" on public.gmail_processed_emails;
+create policy "Users can delete own processed gmail emails"
+  on public.gmail_processed_emails for delete
+  using (auth.uid() = user_id);
+
+revoke all on table public.gmail_processed_emails from anon;
+grant select, update, delete on table public.gmail_processed_emails to authenticated;
+
 -- Force PostgREST API to immediately reload schema cache
 notify pgrst, 'reload schema';

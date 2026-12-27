@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gastotaka-shell-v3';
+const CACHE_NAME = 'gastotaka-shell-v4';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -36,10 +36,17 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   // Never intercept cross-origin API/auth traffic (Supabase, Google OAuth, fonts, etc.)
   if (url.origin !== self.location.origin) return;
-  // Never intercept OTA Android bundle downloads or manifests
-  if (url.pathname.startsWith('/ota/')) return;
+  // Never intercept serverless API routes or OTA Android bundle downloads/manifests
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/ota/')) return;
   // Never cache OAuth callback query parameters
-  if (url.searchParams.has('code') || url.searchParams.has('error')) return;
+  if (
+    url.searchParams.has('code') ||
+    url.searchParams.has('error') ||
+    url.searchParams.has('gmail_connected') ||
+    url.searchParams.has('gmail_error')
+  ) {
+    return;
+  }
 
   // Network-first for HTML navigation so deploys & auth state are always fresh
   if (request.mode === 'navigate') {

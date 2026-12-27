@@ -124,3 +124,53 @@ export interface JointPairRequest {
 }
 
 export type CategoryColorMap = Record<string, { bg: string; text: string; border: string }>;
+
+export type GmailEmailKind = 'receipt' | 'bill' | 'ignored';
+
+export type GmailEmailStatus = 'pending_review' | 'applied' | 'matched_bill' | 'dismissed';
+
+export interface GmailConnection {
+  userId: string;
+  gmailAddress: string;
+  syncEnabled: boolean;
+  autoApplyReceipts: boolean;
+  autoCreateBills: boolean;
+  defaultAccountName?: string | null;
+  targetWorkspaceId?: string | null;
+  lastSyncedAt?: string | null;
+  lastError?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface GmailProcessedEmail {
+  id: string;
+  userId: string;
+  gmailMessageId: string;
+  kind: GmailEmailKind;
+  status: GmailEmailStatus;
+  sender: string;
+  subject: string;
+  merchant: string;
+  amount: number | null;
+  category?: string | null;
+  paymentMethod?: string | null;
+  emailDate?: string | null;
+  dueDate?: string | null;
+  matchedRecurringId?: string | null;
+  createdTransactionId?: string | null;
+  createdRecurringId?: string | null;
+  rawSnippet: string;
+  createdAt: string;
+}
+
+export interface GmailSyncSummary {
+  scanned: number;
+  newlyRecorded: number;
+  autoAppliedReceipts: number;
+  autoCreatedBills: number;
+  matchedExistingBills: number;
+  pendingReview: number;
+  ignored: number;
+  lastSyncedAt: string;
+}
