@@ -13,6 +13,7 @@ import {
   ApiResponse,
   applyCors,
   isMissingTableError,
+  parseJsonBody,
   refreshGoogleAccessToken,
   requireAuthenticatedUser,
 } from '../_lib/gmailServer.js';
@@ -177,9 +178,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         ? String(conn.default_account_name)
         : null;
 
-    // 5. Query Gmail for up to 25 recent candidate messages
+    const reqBody = parseJsonBody(req);
+    const rescanIgnored = Boolean(reqBody.rescanIgnored);
+
+    // 5. Query Gmail for up to 40 recent candidate messages
     const listUrl = new URL('https://gmail.googleapis.com/gmail/v1/users/me/messages');
-    listUrl.searchParams.set('maxResults', '25');
+    listUrl.searchParams.set('maxResults', '40');
     listUrl.searchParams.set('q', GMAIL_FINANCE_SEARCH_QUERY);
 
     const listResp = await fetch(listUrl.toString(), {
@@ -216,16 +220,27 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const candidateIds = messageRefs.map((m) => m.id);
       const { data: existingRows } = await admin
         .from('gmail_processed_emails')
-        .select('gmail_message_id')
+        .select('id, gmail_message_id, kind')
         .eq('user_id', user.id)
         .in('gmail_message_id', candidateIds);
 
-      const seenIds = new Set(
-        (existingRows || []).map((row: any) => String(row.gmail_message_id))
-      );
-      const unseenRefs = messageRefs.filter((m) => !seenIds.has(m.id));
+      const existingByMsgId = new Map<string, { id: string; kind: string }>();
+      for (const row of existingRows || []) {
+        existingByMsgId.set(String((row as any).gmail_message_id), {
+          id: String((row as any).id),
+          kind: String((row as any).kind || 'ignored'),
+        });
+      }
 
-      for (const ref of unseenRefs) {
+      const refsToProcess = messageRefs.filter((m) => {
+        const existing = existingByMsgId.get(m.id);
+        if (!existing) return true;
+        // Manual Sync Now re-evaluates previously ignored emails after parser updates
+        return rescanIgnored && existing.kind === 'ignored';
+      });
+
+      for (const ref of refsToProcess) {
+        const existingRow = existingByMsgId.get(ref.id);
         const msgResp = await fetch(
           `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
             ref.id
@@ -373,29 +388,44 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           }
         }
 
-        const { error: procInsertErr } = await admin
-          .from('gmail_processed_emails')
-          .insert({
-            user_id: user.id,
-            gmail_message_id: ref.id,
-            kind: parsed.kind,
-            status,
-            sender: sender.slice(0, 200),
-            subject: subject.slice(0, 240),
-            merchant: parsed.merchant.slice(0, 120),
-            amount: parsed.amount,
-            category: parsed.category,
-            payment_method: parsed.paymentMethod,
-            email_date: parsed.emailDate,
-            due_date: parsed.dueDate,
-            matched_recurring_id: matchedRecurringId,
-            created_transaction_id: createdTransactionId,
-            created_recurring_id: createdRecurringId,
-            raw_snippet: parsed.rawSnippet.slice(0, 240),
-          });
+        const recordPayload = {
+          user_id: user.id,
+          gmail_message_id: ref.id,
+          kind: parsed.kind,
+          status,
+          sender: sender.slice(0, 200),
+          subject: subject.slice(0, 240),
+          merchant: parsed.merchant.slice(0, 120),
+          amount: parsed.amount,
+          category: parsed.category,
+          payment_method: parsed.paymentMethod,
+          email_date: parsed.emailDate,
+          due_date: parsed.dueDate,
+          matched_recurring_id: matchedRecurringId,
+          created_transaction_id: createdTransactionId,
+          created_recurring_id: createdRecurringId,
+          raw_snippet: parsed.rawSnippet.slice(0, 240),
+        };
 
-        if (!procInsertErr) {
-          summary.newlyRecorded += 1;
+        if (existingRow) {
+          if (parsed.kind !== 'ignored') {
+            const { error: updateErr } = await admin
+              .from('gmail_processed_emails')
+              .update(recordPayload)
+              .eq('id', existingRow.id)
+              .eq('user_id', user.id);
+            if (!updateErr) {
+              summary.newlyRecorded += 1;
+            }
+          }
+        } else {
+          const { error: procInsertErr } = await admin
+            .from('gmail_processed_emails')
+            .insert(recordPayload);
+
+          if (!procInsertErr) {
+            summary.newlyRecorded += 1;
+          }
         }
       }
     }

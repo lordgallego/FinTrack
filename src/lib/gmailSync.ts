@@ -125,9 +125,8 @@ export async function fetchGmailState(userId: string): Promise<GmailStateResult>
       .from('gmail_processed_emails')
       .select('*')
       .eq('user_id', userId)
-      .neq('kind', 'ignored')
       .order('created_at', { ascending: false })
-      .limit(30),
+      .limit(45),
   ]);
 
   if (
@@ -157,8 +156,12 @@ export async function requestGmailAuthUrl(options?: {
   return res.url;
 }
 
-export async function triggerGmailSync(): Promise<GmailSyncSummary> {
-  const res = await apiPost<{ ok: true; summary: GmailSyncSummary }>('/api/gmail/sync', {});
+export async function triggerGmailSync(options?: {
+  rescanIgnored?: boolean;
+}): Promise<GmailSyncSummary> {
+  const res = await apiPost<{ ok: true; summary: GmailSyncSummary }>('/api/gmail/sync', {
+    rescanIgnored: Boolean(options?.rescanIgnored),
+  });
   return res.summary;
 }
 

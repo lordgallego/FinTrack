@@ -105,14 +105,26 @@ export const GmailSyncSection: React.FC<GmailSyncSectionProps> = ({
   const [selectedAccounts, setSelectedAccounts] = useState<Record<string, string>>({});
   const [busyEmailId, setBusyEmailId] = useState<string | null>(null);
   const [savingPref, setSavingPref] = useState(false);
+  const [showSkipped, setShowSkipped] = useState(false);
 
   const pendingEmails = useMemo(
-    () => processedEmails.filter((e) => e.status === 'pending_review'),
+    () =>
+      processedEmails.filter(
+        (e) => e.kind !== 'ignored' && e.status === 'pending_review'
+      ),
     [processedEmails]
   );
 
   const recentEmails = useMemo(
-    () => processedEmails.filter((e) => e.status !== 'pending_review').slice(0, 8),
+    () =>
+      processedEmails
+        .filter((e) => e.kind !== 'ignored' && e.status !== 'pending_review')
+        .slice(0, 8),
+    [processedEmails]
+  );
+
+  const skippedEmails = useMemo(
+    () => processedEmails.filter((e) => e.kind === 'ignored').slice(0, 10),
     [processedEmails]
   );
 
@@ -558,6 +570,33 @@ export const GmailSyncSection: React.FC<GmailSyncSectionProps> = ({
               </div>
             )}
           </div>
+          {/* Skipped Emails (helpful for checking why an email wasn't matched) */}
+          {skippedEmails.length > 0 && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setShowSkipped((prev) => !prev)}
+                className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer"
+              >
+                {showSkipped ? 'Hide' : 'Show'} skipped emails ({skippedEmails.length})
+              </button>
+              {showSkipped && (
+                <div className="mt-2 divide-y divide-slate-100 dark:divide-white/5 rounded-2xl border border-slate-200/70 dark:border-white/10 bg-slate-50/60 dark:bg-slate-950/30 overflow-hidden">
+                  {skippedEmails.map((email) => (
+                    <div key={email.id} className="px-3.5 py-2 text-[11px] space-y-0.5">
+                      <div className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                        {email.subject || '(No subject)'}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        From: {email.sender || email.merchant}
+                        {email.emailDate ? ` · ${email.emailDate}` : ''}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>

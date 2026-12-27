@@ -3331,7 +3331,9 @@ export function App() {
       if (!user || isGmailSyncing) return;
       setIsGmailSyncing(true);
       try {
-        const summary = await triggerGmailSync();
+        const summary = await triggerGmailSync({
+          rescanIgnored: !options?.silent,
+        });
         const gmailState = await fetchGmailState(user.id);
         setGmailConnection(gmailState.connection);
         setGmailProcessedEmails(gmailState.emails);
